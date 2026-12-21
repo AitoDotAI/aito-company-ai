@@ -704,6 +704,28 @@ def log_touch(
     language: str | None = None,
     gmail_thread_id: str | None = None,
     calendar_event_id: str | None = None,
+    email_context: str | None = None,
+    event: str | None = None,
+    subject_style: str | None = None,
+    opener: str | None = None,
+    value_prop: bool | None = None,
+    proof: str | None = None,
+    cta: str | None = None,
+    personalisation: int | None = None,
+    words: int | None = None,
+    paragraphs: int | None = None,
+    links: int | None = None,
+    link_targets: str | None = None,
+    images_inline: int | None = None,
+    attachments: int | None = None,
+    slots_offered: int | None = None,
+    touch_no_in_thread: int | None = None,
+    phone_in_mail: bool | None = None,
+    first_touch_to_person: bool | None = None,
+    replied: bool | None = None,
+    meeting_30d: bool | None = None,
+    reply_latency_h: int | None = None,
+    followups_before_reply: int | None = None,
 ) -> dict:
     """Log one engagement (docs/34). channel: call, email, linkedin, meeting,
     sms. outcome: no_answer, callback_requested, conversation, meeting_booked,
@@ -718,6 +740,20 @@ def log_touch(
     polite_no/negative), source (warm/trigger/cold/referral), hook (the angle,
     ≤120 chars), template, language (fi/en/sv), gmail_thread_id,
     calendar_event_id. A detail on the wrong channel is refused.
+
+    On an email, its features (docs/34 "Email features"): email_context
+    (first_touch/follow_up/post_meeting/inbound_reply), event (one token),
+    subject_style (reply_re/benefit/question/personal/meeting_logistics/other),
+    opener (needs_first/shared_history/referral_name/event_reference/about_us/
+    news_hook/apology/other), value_prop (bool), proof (space-separated from
+    none/customer_case/number/screenshot/demo_link/benchmark), cta
+    (specific_slots/open_question/call_announce/yes_no/booking_link/none),
+    personalisation 0-3, counts (words, paragraphs, links, images_inline,
+    attachments, slots_offered, touch_no_in_thread), link_targets
+    (space-separated from demo/docs/benchmark/blog/github/site/pricing/console/
+    booking/file), phone_in_mail, first_touch_to_person. On an outbound mail,
+    what came of it: replied (must agree with outcome), meeting_30d,
+    reply_latency_h, followups_before_reply.
 
     The touch moves the contact's funnel flags and step numbers at once, and a
     touch with a deal_id refreshes that deal's last-touch date.
@@ -736,6 +772,16 @@ def log_touch(
         reply_sentiment=reply_sentiment, source=source, hook=hook, template=template,
         language=language, gmail_thread_id=gmail_thread_id,
         calendar_event_id=calendar_event_id,
+        **{k: v for k, v in {
+            "email_context": email_context, "event": event, "subject_style": subject_style,
+            "opener": opener, "value_prop": value_prop, "proof": proof, "cta": cta,
+            "personalisation": personalisation, "words": words, "paragraphs": paragraphs,
+            "links": links, "link_targets": link_targets, "images_inline": images_inline,
+            "attachments": attachments, "slots_offered": slots_offered,
+            "touch_no_in_thread": touch_no_in_thread, "phone_in_mail": phone_in_mail,
+            "first_touch_to_person": first_touch_to_person, "replied": replied,
+            "meeting_30d": meeting_30d, "reply_latency_h": reply_latency_h,
+            "followups_before_reply": followups_before_reply}.items() if v is not None},
     )
 
 

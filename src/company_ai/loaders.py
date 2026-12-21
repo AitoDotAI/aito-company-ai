@@ -9,6 +9,7 @@ drops touches first; run load-rolodex before load-touches.
 
 import contextvars
 import csv
+import math
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -150,6 +151,98 @@ ENGAGEMENT_COLUMNS = ["deal_id", "direction", "answered_by", "linkedin_kind",
                       "language", "gmail_thread_id", "calendar_event_id"]
 
 
+# An outbound email's features and what came of it (docs/34 "Email
+# features"). Optional, like the engagement columns; only on channel = email.
+EMAIL_STRINGS = {"email_context": "EMAIL_CONTEXTS", "subject_style": "SUBJECT_STYLES",
+                 "opener": "OPENERS", "cta": "CTAS", "event": None}
+EMAIL_TOKENS = {"proof": "PROOFS", "link_targets": "LINK_TARGETS"}     # space-separated
+EMAIL_INTS = ("personalisation", "words", "paragraphs", "links", "images_inline",
+              "attachments", "slots_offered", "touch_no_in_thread")
+EMAIL_BOOLS = ("value_prop", "phone_in_mail", "first_touch_to_person")
+EMAIL_LABELS_BOOL = ("replied", "meeting_30d")
+EMAIL_LABELS_INT = ("followups_before_reply",)
+EMAIL_LABELS_DECIMAL = ("reply_latency_h",)
+EMAIL_COLUMNS = ["email_context", "event", "subject_style", "opener", "value_prop", "proof",
+                 "cta", "personalisation", "words", "paragraphs", "links", "link_targets",
+                 "images_inline", "attachments", "slots_offered", "touch_no_in_thread",
+                 "phone_in_mail", "first_touch_to_person",
+                 "replied", "meeting_30d", "reply_latency_h", "followups_before_reply"]
+
+
+def _as_text(value) -> str:
+    """A caller's value as the CSV text the parser reads: None is "" (not
+    recorded), a bool is true/false, and 0 stays "0"."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value).strip()
+
+
+def parse_email(row: dict, stored: bool = False) -> dict:
+    """The email features of one touch, typed: each from its vocabulary, each
+    count a non-negative integer, and only on an email. The outcome labels only
+    on an outbound mail, and consistent with `outcome`: a reply or a booked
+    meeting is replied, a no_reply is not, and a latency needs a reply.
+    Empty is null ("not recorded"). Refuses rather than drops (rule 3).
+    `stored`: checking against a touch already held, where a hand-logged
+    touch may have no direction (it counts as outbound, docs/34); a file row
+    with labels must say direction=out."""
+    given = {c: _as_text(row.get(c)) for c in EMAIL_COLUMNS}
+    set_ = [c for c, v in given.items() if v]
+    if not set_:
+        return {c: None for c in EMAIL_COLUMNS}
+    _require(row.get("channel") == "email",
+             f"{', '.join(set_)} set on a {row.get('channel')!r} touch (only on email)", row)
+    out: dict = {c: None for c in EMAIL_COLUMNS}
+    for field, vocab in EMAIL_STRINGS.items():
+        v = given[field]
+        if not v:
+            continue
+        _require(not any(ch.isspace() for ch in v), f"{field} {v!r} is not one token", row)
+        if vocab:
+            _require(v in getattr(schema, vocab), f"unknown {field} {v!r}", row)
+        out[field] = v
+    for field, vocab in EMAIL_TOKENS.items():
+        if given[field]:
+            unknown = [v for v in given[field].split() if v not in getattr(schema, vocab)]
+            _require(not unknown, f"unknown {field} {' '.join(unknown)!r}", row)
+            out[field] = " ".join(given[field].split())
+    for field in (*EMAIL_INTS, *EMAIL_LABELS_INT):
+        if given[field]:
+            n = _parse_int(given[field], field, row)
+            if n is not None:
+                _require(n >= 0, f"{field} is negative: {n}", row)
+            out[field] = n
+    for field in EMAIL_LABELS_DECIMAL:
+        if given[field]:
+            try:
+                x = float(given[field])
+            except ValueError:
+                x = None
+                _require(False, f"{field} is not a number: {given[field]!r}", row)
+            if x is not None:   # inf and nan parse, but are not JSON and not hours
+                _require(math.isfinite(x) and x >= 0, f"{field} is not a finite, non-negative number: {x}", row)
+            out[field] = x
+    if out["personalisation"] is not None:
+        _require(out["personalisation"] <= schema.PERSONALISATION_MAX,
+                 f"personalisation {out['personalisation']} is above {schema.PERSONALISATION_MAX}", row)
+    for field in (*EMAIL_BOOLS, *EMAIL_LABELS_BOOL):
+        if given[field]:
+            out[field] = _parse_bool(given[field], field, row)
+    labels = [c for c in (*EMAIL_LABELS_BOOL, *EMAIL_LABELS_INT, *EMAIL_LABELS_DECIMAL) if given[c]]
+    if labels:
+        _require(row.get("direction") == "out" or (stored and not row.get("direction")),
+                 f"{', '.join(labels)} set on an inbound mail (only on the outbound one)", row)
+    if out["replied"] is not None:
+        answered = row.get("outcome") in ("reply", "meeting_booked")
+        _require(out["replied"] == answered,
+                 f"replied={str(out['replied']).lower()} contradicts outcome {row.get('outcome')!r}", row)
+    if out["reply_latency_h"] is not None:
+        _require(out["replied"] is True, "reply_latency_h is set on a mail with no reply", row)
+    return out
+
+
 def check_engagement(row: dict, deal_ids: set[str] | None) -> None:
     """The engagement fields of one touch: each value from its vocabulary, and
     each detail only where it means something. A kind on the wrong channel is
@@ -180,8 +273,9 @@ def check_engagement(row: dict, deal_ids: set[str] | None) -> None:
 
 def parse_touch_row(row: dict, contact_ids: set[str],
                     deal_ids: set[str] | None = None) -> dict:
-    core = set(schema.TOUCHES["columns"]) - DERIVED_TOUCH_COLUMNS - set(ENGAGEMENT_COLUMNS)
-    unexpected = set(row) - core - set(ENGAGEMENT_COLUMNS)
+    optional = set(ENGAGEMENT_COLUMNS) | set(EMAIL_COLUMNS)
+    core = set(schema.TOUCHES["columns"]) - DERIVED_TOUCH_COLUMNS - optional
+    unexpected = set(row) - core - optional
     _require(core <= set(row) and not unexpected,
              f"unexpected columns {sorted((core - set(row)) | unexpected)}", row)
     required = core - {"next_action", "next_action_due", "notes"}
@@ -218,9 +312,11 @@ def parse_touch_row(row: dict, contact_ids: set[str],
     if row["next_action_due"]:
         _parse_date(row["next_action_due"], "next_action_due", row)
     check_engagement(row, deal_ids)
+    email = parse_email(row)
     return {
         **row,
         **{c: row.get(c) or None for c in ENGAGEMENT_COLUMNS},
+        **email,
         "next_action": row["next_action"] or None,
         "next_action_due": row["next_action_due"] or None,
         "notes": row["notes"] or None,

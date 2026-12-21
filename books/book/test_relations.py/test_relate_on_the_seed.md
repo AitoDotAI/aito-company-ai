@@ -10,7 +10,7 @@ population 150, with outcome 70
   window=0800           lift 0.92  mi 0.0020  rate 0.396 vs 0.505  rows 53
   days_since_prev_touch=8-21           lift 1.08  mi 0.0019  rate 0.542 vs 0.431  rows 48
   step=6              lift 1.15  mi 0.0017  rate 0.75 vs 0.459  rows 4  THIN
-excluded: booked, calendar_event_id, company_id, contact_id, deal_id, gmail_thread_id, good_outcome, next_action, next_action_due, notes, outcome, reached, touch_id, ts
+excluded: booked, calendar_event_id, company_id, contact_id, deal_id, followups_before_reply, gmail_thread_id, good_outcome, link_targets, meeting_30d, next_action, next_action_due, notes, outcome, proof, reached, replied, reply_latency_h, reply_sentiment, touch_id, ts
 
 # Within calls only
 
@@ -22,7 +22,7 @@ population 57, with outcome 27
   step=5              lift 0.50  mi 0.0060  rate 0.0 vs 0.491  rows 2  THIN
   hour=8              lift 0.81  mi 0.0059  rate 0.308 vs 0.523  rows 13
   weekday=thu            lift 0.81  mi 0.0059  rate 0.308 vs 0.523  rows 13
-excluded: booked, calendar_event_id, channel, company_id, contact_id, deal_id, gmail_thread_id, good_outcome, next_action, next_action_due, notes, outcome, reached, touch_id, ts
+excluded: booked, calendar_event_id, channel, company_id, contact_id, deal_id, followups_before_reply, gmail_thread_id, good_outcome, link_targets, meeting_30d, next_action, next_action_due, notes, outcome, proof, reached, replied, reply_latency_h, reply_sentiment, touch_id, ts
 
 # What goes with losing a deal (deals)
 

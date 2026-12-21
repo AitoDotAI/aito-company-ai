@@ -107,7 +107,7 @@ row renumbers the rows after it. The same pass:
   row with `outcome=meeting_booked`; a sent mail with no answer is
   `outcome=no_reply`.
 
-## Email features (proposed 21.12.2026, for Antti's yes)
+## Email features (approved 21.12.2026, PR #110; built)
 
 Antti asked (via the CRO lane, 21.12) for email engagement to feed KPIs,
 context and actions from data: which opener, CTA and proof gets replies and
@@ -123,21 +123,38 @@ channel is refused, as `answered_by` is off calls):
 |---|---|---|
 | `email_context` | String | first_touch, follow_up, post_meeting, inbound_reply (`EMAIL_CONTEXTS`) |
 | `event` | String | the event's short name, when the mail refers to one |
-| `subject_style` | String | `SUBJECT_STYLES` (fixed with the first CSV) |
+| `subject_style` | String | reply_re, benefit, question, personal, meeting_logistics, other (`SUBJECT_STYLES`) |
 | `opener` | String | needs_first, shared_history, referral_name, event_reference, about_us, news_hook, apology, other (`OPENERS`) |
-| `value_prop` | String | `VALUE_PROPS` (fixed with the first CSV) |
+| `value_prop` | Boolean | whether the mail states a value proposition |
 | `proof` | Text, whitespace | none, customer_case, number, screenshot, demo_link, benchmark; several allowed |
 | `cta` | String | specific_slots, open_question, call_announce, yes_no, booking_link, none (`CTAS`) |
-| `personalisation` | Int | 0–3 |
+| `personalisation` | Int | 0–3 (`PERSONALISATION_MAX`) |
 | `words`, `paragraphs`, `links`, `images_inline`, `attachments`, `slots_offered`, `touch_no_in_thread` | Int | counts |
-| `link_targets` | Text, whitespace | link kinds, not URLs |
+| `link_targets` | Text, whitespace | demo, docs, benchmark, blog, github, site, pricing, console, booking, file (`LINK_TARGETS`): link kinds, not URLs |
 | `phone_in_mail`, `first_touch_to_person` | Boolean | |
 
-**Outcome labels on the outbound row:** `replied` (Boolean), `meeting_30d`
-(Boolean, a meeting within 30 days of the send), `reply_latency_h` and
-`followups_before_reply` (Int). They are known only after the send, so they go
-in `relations.LEAKS["touches"]` and are never read as drivers. The inbound
-reply stays its own `direction=in` row, as above.
+**Outcome labels on the outbound row,** all known only after the send:
+
+- `replied` (Boolean): this mail was answered. True exactly when the outcome
+  is `reply` or `meeting_booked`.
+- `meeting_30d` (Boolean): a meeting with the contact within 30 days of the
+  send, by any route. It can be true on an unanswered mail: the meeting came
+  from a later follow-up or a call (33 of the first 311 real mails).
+- `reply_latency_h` (Decimal): hours from the send to the reply; only with a reply.
+- `followups_before_reply` (Int): the follow-ups sent in the thread after this
+  mail, until the reply, or in all when none came. So it is on unanswered
+  mails too, and it is a label, not a feature.
+
+They go in `relations.LEAKS["touches"]`, with `reply_sentiment` (on an
+outbound mail it restates that it was answered), so none is ever read as a
+driver of another. They are only on a mail with `direction=out`. A hand-logged
+touch with no direction, which counts as outbound, can take them through
+`--email-only`.
+
+`proof` and `link_targets` are whitespace Text, so a relation over touches
+leaves them out like any Text field, unless the caller passes them in `keep`
+(`keep=["proof", "link_targets"]`).
+The inbound reply stays its own `direction=in` row, as above.
 
 A value outside a vocabulary raises with the row (rule 3). `source` keeps its
 four values: met at an event, an inbound reply and a post-meeting mail map to
@@ -150,7 +167,9 @@ row links its contact and company. `subject_style` is the feature. `notes`
 stays free text.
 
 **Import:** the same `./do import-engagements`, the new columns appended to
-the header after `notes`, `channel=email`, `direction=out`:
+the header after `notes` (`engagements.IMPORT_COLUMNS`), with `channel=email`
+and `direction=out` on every row. A file with the older header still imports,
+and leaves a touch's email features as they are:
 
 - `touch_id` is `gm-<gmail message id>`. A mail that matches a touch already
   logged by hand (same `gmail_thread_id` and day) carries that touch's
@@ -160,6 +179,14 @@ the header after `notes`, `channel=email`, `direction=out`:
 - Every row needs a `contact_id` that exists. Rows without one are refused
   and listed. The CRO lane adds the real prospects (`add_contact`) and re-runs.
 - Dry run first; `--apply` takes a `tx` backup.
+- `--email-only`, for a backfill over touches already held: a row whose
+  `touch_id` is held writes only its email columns, and its notes, hook, next
+  action, outcome and the rest stay as logged. Its labels are checked against
+  the stored outcome, so a mail logged `no_reply` can't be marked replied. A new
+  `touch_id` is inserted whole. Without the flag, a held touch takes every
+  column of the file, blanks included.
+- A mail whose reply is not known is left out of the file, not written as
+  `no_reply`: an outcome is a fact, never a default.
 
 **Going forward:** `log_touch` takes the same fields as optional arguments.
 

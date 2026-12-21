@@ -525,7 +525,7 @@ Log a website session to the acquisition funnel (live Aito). source:
 
 ## log_touch
 
-params: ['answered_by', 'calendar_event_id', 'channel', 'contact_id', 'deal_id', 'direction', 'gmail_thread_id', 'hook', 'language', 'linkedin_kind', 'meeting_kind', 'next_action', 'next_action_due', 'notes', 'outcome', 'reply_sentiment', 'source', 'template', 'ts', 'window']
+params: ['answered_by', 'attachments', 'calendar_event_id', 'channel', 'contact_id', 'cta', 'deal_id', 'direction', 'email_context', 'event', 'first_touch_to_person', 'followups_before_reply', 'gmail_thread_id', 'hook', 'images_inline', 'language', 'link_targets', 'linkedin_kind', 'links', 'meeting_30d', 'meeting_kind', 'next_action', 'next_action_due', 'notes', 'opener', 'outcome', 'paragraphs', 'personalisation', 'phone_in_mail', 'proof', 'replied', 'reply_latency_h', 'reply_sentiment', 'slots_offered', 'source', 'subject_style', 'template', 'touch_no_in_thread', 'ts', 'value_prop', 'window', 'words']
 required: ['channel', 'contact_id', 'outcome']
 Log one engagement (docs/34). channel: call, email, linkedin, meeting,
     sms. outcome: no_answer, callback_requested, conversation, meeting_booked,
@@ -540,6 +540,20 @@ Log one engagement (docs/34). channel: call, email, linkedin, meeting,
     polite_no/negative), source (warm/trigger/cold/referral), hook (the angle,
     ≤120 chars), template, language (fi/en/sv), gmail_thread_id,
     calendar_event_id. A detail on the wrong channel is refused.
+
+    On an email, its features (docs/34 "Email features"): email_context
+    (first_touch/follow_up/post_meeting/inbound_reply), event (one token),
+    subject_style (reply_re/benefit/question/personal/meeting_logistics/other),
+    opener (needs_first/shared_history/referral_name/event_reference/about_us/
+    news_hook/apology/other), value_prop (bool), proof (space-separated from
+    none/customer_case/number/screenshot/demo_link/benchmark), cta
+    (specific_slots/open_question/call_announce/yes_no/booking_link/none),
+    personalisation 0-3, counts (words, paragraphs, links, images_inline,
+    attachments, slots_offered, touch_no_in_thread), link_targets
+    (space-separated from demo/docs/benchmark/blog/github/site/pricing/console/
+    booking/file), phone_in_mail, first_touch_to_person. On an outbound mail,
+    what came of it: replied (must agree with outcome), meeting_30d,
+    reply_latency_h, followups_before_reply.
 
     The touch moves the contact's funnel flags and step numbers at once, and a
     touch with a deal_id refreshes that deal's last-touch date.

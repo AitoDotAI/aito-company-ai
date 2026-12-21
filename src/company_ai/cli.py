@@ -167,6 +167,8 @@ def main() -> None:
                              "plans by default, writes only with --apply")
     ie.add_argument("csv", help="the engagements CSV (header: docs/34)")
     ie.add_argument("--apply", action="store_true", help="write (default: plan only)")
+    ie.add_argument("--email-only", action="store_true",
+                    help="a touch already held gets only its email columns (docs/34)")
     ek = sub.add_parser("engagement-kpis", help="the weekly engagement KPIs (docs/34)")
     ek.add_argument("--weeks", type=int, default=8)
     lg = sub.add_parser("log", help="log a touch: log <contact> <channel> <window> <outcome>")
@@ -552,7 +554,8 @@ def main() -> None:
         if args.apply:
             stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
             print("backup:", backups.backup(client, "tx", stamp)["created"])
-        plan = engagements.import_csv(client, args.csv, apply=args.apply)
+        plan = engagements.import_csv(client, args.csv, apply=args.apply,
+                                      email_only=args.email_only)
         print(engagements.render_plan(plan))
         if plan["problems"]:
             raise SystemExit(1)
