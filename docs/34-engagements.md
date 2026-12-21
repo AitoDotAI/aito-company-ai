@@ -107,6 +107,71 @@ row renumbers the rows after it. The same pass:
   row with `outcome=meeting_booked`; a sent mail with no answer is
   `outcome=no_reply`.
 
+## Email features (proposed 21.12.2026, for Antti's yes)
+
+Antti asked (via the CRO lane, 21.12) for email engagement to feed KPIs,
+context and actions from data: which opener, CTA and proof gets replies and
+meetings, by segment and step. An outbound email already is a touch, so the
+features go on its `touches` row, next to its outcome: one `_relate` or
+`_predict` over `touches` answers the question, with `company_id` and `step`
+already derived. No separate table, so no link between a question and its answer.
+
+**New nullable columns,** only on `channel = email` (a feature on another
+channel is refused, as `answered_by` is off calls):
+
+| column | type | values |
+|---|---|---|
+| `email_context` | String | first_touch, follow_up, post_meeting, inbound_reply (`EMAIL_CONTEXTS`) |
+| `event` | String | the event's short name, when the mail refers to one |
+| `subject_style` | String | `SUBJECT_STYLES` (fixed with the first CSV) |
+| `opener` | String | needs_first, shared_history, referral_name, event_reference, about_us, news_hook, apology, other (`OPENERS`) |
+| `value_prop` | String | `VALUE_PROPS` (fixed with the first CSV) |
+| `proof` | Text, whitespace | none, customer_case, number, screenshot, demo_link, benchmark; several allowed |
+| `cta` | String | specific_slots, open_question, call_announce, yes_no, booking_link, none (`CTAS`) |
+| `personalisation` | Int | 0–3 |
+| `words`, `paragraphs`, `links`, `images_inline`, `attachments`, `slots_offered`, `touch_no_in_thread` | Int | counts |
+| `link_targets` | Text, whitespace | link kinds, not URLs |
+| `phone_in_mail`, `first_touch_to_person` | Boolean | |
+
+**Outcome labels on the outbound row:** `replied` (Boolean), `meeting_30d`
+(Boolean, a meeting within 30 days of the send), `reply_latency_h` and
+`followups_before_reply` (Int). They are known only after the send, so they go
+in `relations.LEAKS["touches"]` and are never read as drivers. The inbound
+reply stays its own `direction=in` row, as above.
+
+A value outside a vocabulary raises with the row (rule 3). `source` keeps its
+four values: met at an event, an inbound reply and a post-meeting mail map to
+`warm`, a cold request at an event to `cold` with the event in `event`, and
+the finer label goes in `email_context`. That keeps first-touch rates apart
+from follow-up rates without changing what `source` means.
+
+**Not stored:** the recipient's address and name, and the subject text. The
+row links its contact and company. `subject_style` is the feature. `notes`
+stays free text.
+
+**Import:** the same `./do import-engagements`, the new columns appended to
+the header after `notes`, `channel=email`, `direction=out`:
+
+- `touch_id` is `gm-<gmail message id>`. A mail that matches a touch already
+  logged by hand (same `gmail_thread_id` and day) carries that touch's
+  `touch_id` instead, so the import updates it in place, not a second row.
+- `ts` is Helsinki local time with no offset, as for every row. `weekday` and
+  `hour` are derived, so leave them out.
+- Every row needs a `contact_id` that exists. Rows without one are refused
+  and listed. The CRO lane adds the real prospects (`add_contact`) and re-runs.
+- Dry run first; `--apply` takes a `tx` backup.
+
+**Going forward:** `log_touch` takes the same fields as optional arguments.
+
+**Honest at small counts:** a year of outbound is a few hundred mails, so most
+relations will read thin (n < 5) at first, and the brief says so.
+
+**Book:** `book/test_email_features.py` against an invented 8-row fixture in
+the CSV's shape: a feature on a non-email row is refused, an unknown opener
+raises with the row, a matched hand-logged touch is updated not duplicated,
+the outcome labels never appear as drivers, and one `_relate` (opener →
+replied) runs on the fixture.
+
 ## The weekly KPIs
 
 `engagements.weekly` — MCP `engagement_kpis`, `GET /api/engagements`,
