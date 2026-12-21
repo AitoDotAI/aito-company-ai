@@ -133,12 +133,27 @@ channel is refused, as `answered_by` is off calls):
 | `link_targets` | Text, whitespace | demo, docs, benchmark, blog, github, site, pricing, console, booking, file (`LINK_TARGETS`): link kinds, not URLs |
 | `phone_in_mail`, `first_touch_to_person` | Boolean | |
 
-**Outcome labels on the outbound row:** `replied` (Boolean), `meeting_30d`
-(Boolean, a meeting within 30 days of the send), `reply_latency_h` and
-`followups_before_reply` (Int). They are known only after the send, so they go
-in `relations.LEAKS["touches"]` and are never read as drivers. They are only
-on an outbound mail and must agree with `outcome`: `replied` is true exactly
-when the outcome is `reply` or `meeting_booked`, and a latency needs a reply.
+**Outcome labels on the outbound row,** all known only after the send:
+
+- `replied` (Boolean): this mail was answered. True exactly when the outcome
+  is `reply` or `meeting_booked`.
+- `meeting_30d` (Boolean): a meeting with the contact within 30 days of the
+  send, by any route. It can be true on an unanswered mail: the meeting came
+  from a later follow-up or a call (33 of the first 311 real mails).
+- `reply_latency_h` (Decimal): hours from the send to the reply; only with a reply.
+- `followups_before_reply` (Int): the follow-ups sent in the thread after this
+  mail, until the reply, or in all when none came. So it is on unanswered
+  mails too, and it is a label, not a feature.
+
+They go in `relations.LEAKS["touches"]`, with `reply_sentiment` (on an
+outbound mail it restates that it was answered), so none is ever read as a
+driver of another. They are only on a mail with `direction=out`. A hand-logged
+touch with no direction, which counts as outbound, can take them through
+`--email-only`.
+
+`proof` and `link_targets` are whitespace Text, so a relation over touches
+leaves them out like any Text field, unless the caller passes them in `keep`
+(`keep=["proof", "link_targets"]`).
 The inbound reply stays its own `direction=in` row, as above.
 
 A value outside a vocabulary raises with the row (rule 3). `source` keeps its
@@ -164,6 +179,14 @@ and leaves a touch's email features as they are:
 - Every row needs a `contact_id` that exists. Rows without one are refused
   and listed. The CRO lane adds the real prospects (`add_contact`) and re-runs.
 - Dry run first; `--apply` takes a `tx` backup.
+- `--email-only`, for a backfill over touches already held: a row whose
+  `touch_id` is held writes only its email columns, and its notes, hook, next
+  action, outcome and the rest stay as logged. Its labels are checked against
+  the stored outcome, so a mail logged `no_reply` can't be marked replied. A new
+  `touch_id` is inserted whole. Without the flag, a held touch takes every
+  column of the file, blanks included.
+- A mail whose reply is not known is left out of the file, not written as
+  `no_reply`: an outcome is a fact, never a default.
 
 **Going forward:** `log_touch` takes the same fields as optional arguments.
 

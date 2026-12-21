@@ -1,7 +1,8 @@
 # The report
 
-rows read: 13
-REFUSED — 12 problem(s); nothing written:
+rows read: 15
+REFUSED — 14 problem(s); nothing written:
+  replied, meeting_30d set on an inbound mail (only on the outbound one)  (line 13, 14)
   email_context, subject_style, opener, value_prop, proof, cta, personalisation, words, paragraphs, links, link_targets, images_inline, attachments, slots_offered, touch_no_in_thread, phone_in_mail, first_touch_to_person, replied, meeting_30d set on a 'call' touch (only on email)  (line 2)
   unknown opener 'flattery'  (line 3)
   personalisation 4 is above 3  (line 4)
@@ -13,4 +14,4 @@ REFUSED — 12 problem(s); nothing written:
   words is not an integer: 'many'  (line 10)
   unknown email_context 'newsletter'  (line 11)
   event 'slush helsinki' is not one token  (line 12)
-  replied, meeting_30d set on an inbound mail (only on the outbound one)  (line 13)
+  reply_latency_h is not a number: 'soon'  (line 15)

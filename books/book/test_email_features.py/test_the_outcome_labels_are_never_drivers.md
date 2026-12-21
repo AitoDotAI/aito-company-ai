@@ -1,7 +1,7 @@
 # What a relation over replied leaves out
 
-  replied: excludes ['booked', 'followups_before_reply', 'meeting_30d', 'outcome', 'replied', 'reply_latency_h']
-  meeting_30d: excludes ['booked', 'followups_before_reply', 'meeting_30d', 'outcome', 'replied', 'reply_latency_h']
+  replied: excludes ['booked', 'followups_before_reply', 'meeting_30d', 'outcome', 'replied', 'reply_latency_h', 'reply_sentiment']
+  meeting_30d: excludes ['booked', 'followups_before_reply', 'meeting_30d', 'outcome', 'replied', 'reply_latency_h', 'reply_sentiment']
 
 # Which opener goes with a reply: one _relate
 

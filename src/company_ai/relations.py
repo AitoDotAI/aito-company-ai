@@ -19,7 +19,9 @@ from .aito import AitoClient
 # these, the others in its group are excluded too.
 LEAKS = {
     "touches": {"outcome", "good_outcome", "reached", "booked",
-                "replied", "meeting_30d", "reply_latency_h", "followups_before_reply"},
+                "replied", "meeting_30d", "reply_latency_h", "followups_before_reply",
+                # an outbound mail's reply_sentiment restates that it was answered
+                "reply_sentiment"},
     "deals": {"stage", "won", "lost_reason"},
     "contacts": {"ever_touched", "ever_reached", "ever_conversation", "ever_meeting"},
     "posts": {"outcome", "won", *schema.POST_ENGAGEMENT},

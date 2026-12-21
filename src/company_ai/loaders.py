@@ -159,7 +159,8 @@ EMAIL_INTS = ("personalisation", "words", "paragraphs", "links", "images_inline"
               "attachments", "slots_offered", "touch_no_in_thread")
 EMAIL_BOOLS = ("value_prop", "phone_in_mail", "first_touch_to_person")
 EMAIL_LABELS_BOOL = ("replied", "meeting_30d")
-EMAIL_LABELS_INT = ("reply_latency_h", "followups_before_reply")
+EMAIL_LABELS_INT = ("followups_before_reply",)
+EMAIL_LABELS_DECIMAL = ("reply_latency_h",)
 EMAIL_COLUMNS = ["email_context", "event", "subject_style", "opener", "value_prop", "proof",
                  "cta", "personalisation", "words", "paragraphs", "links", "link_targets",
                  "images_inline", "attachments", "slots_offered", "touch_no_in_thread",
@@ -177,12 +178,15 @@ def _as_text(value) -> str:
     return str(value).strip()
 
 
-def parse_email(row: dict) -> dict:
+def parse_email(row: dict, stored: bool = False) -> dict:
     """The email features of one touch, typed: each from its vocabulary, each
     count a non-negative integer, and only on an email. The outcome labels only
     on an outbound mail, and consistent with `outcome`: a reply or a booked
     meeting is replied, a no_reply is not, and a latency needs a reply.
-    Empty is null ("not recorded"). Refuses rather than drops (rule 3)."""
+    Empty is null ("not recorded"). Refuses rather than drops (rule 3).
+    `stored`: checking against a touch already held, where a hand-logged
+    touch may have no direction (it counts as outbound, docs/34); a file row
+    with labels must say direction=out."""
     given = {c: _as_text(row.get(c)) for c in EMAIL_COLUMNS}
     set_ = [c for c, v in given.items() if v]
     if not set_:
@@ -209,15 +213,25 @@ def parse_email(row: dict) -> dict:
             if n is not None:
                 _require(n >= 0, f"{field} is negative: {n}", row)
             out[field] = n
+    for field in EMAIL_LABELS_DECIMAL:
+        if given[field]:
+            try:
+                x = float(given[field])
+            except ValueError:
+                x = None
+                _require(False, f"{field} is not a number: {given[field]!r}", row)
+            if x is not None:
+                _require(x >= 0, f"{field} is negative: {x}", row)
+            out[field] = x
     if out["personalisation"] is not None:
         _require(out["personalisation"] <= schema.PERSONALISATION_MAX,
                  f"personalisation {out['personalisation']} is above {schema.PERSONALISATION_MAX}", row)
     for field in (*EMAIL_BOOLS, *EMAIL_LABELS_BOOL):
         if given[field]:
             out[field] = _parse_bool(given[field], field, row)
-    labels = [c for c in (*EMAIL_LABELS_BOOL, *EMAIL_LABELS_INT) if given[c]]
+    labels = [c for c in (*EMAIL_LABELS_BOOL, *EMAIL_LABELS_INT, *EMAIL_LABELS_DECIMAL) if given[c]]
     if labels:
-        _require(row.get("direction") in ("out", None, ""),
+        _require(row.get("direction") == "out" or (stored and not row.get("direction")),
                  f"{', '.join(labels)} set on an inbound mail (only on the outbound one)", row)
     if out["replied"] is not None:
         answered = row.get("outcome") in ("reply", "meeting_booked")

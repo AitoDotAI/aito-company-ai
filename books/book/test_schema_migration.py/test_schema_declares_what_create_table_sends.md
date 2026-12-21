@@ -5,7 +5,7 @@
   PUT /api/v2/schema/tokens                    type=collection fce565ed98c07356
   PUT /api/v2/schema/companies                 type=collection ea32ff344d419610
   PUT /api/v2/schema/contacts                  type=collection d818d50946705684
-  PUT /api/v2/schema/touches                   type=collection 662a2c737d5d6946
+  PUT /api/v2/schema/touches                   type=collection 4083aebd80d3cc37
   PUT /api/v2/schema/decisions                 type=collection f731c2db5b74cd75
   PUT /api/v2/schema/sessions                  type=collection e7f138e33325b15a
   PUT /api/v2/schema/materials                 type=collection b50e95f7b3380ed1

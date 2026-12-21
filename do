@@ -28,7 +28,7 @@
 #   ./do smoke [config]       build + boot the image locally, check it serves
 #   ./do reindex [config]     rebuild the search index (+ embeddings if configured)
 #   ./do validate [dir]       check a data dir, report ALL problems at once (no instance needed)
-#   ./do import-engagements <csv> [config] [--apply]
+#   ./do import-engagements <csv> [config] [--apply] [--email-only]
 #                             check + import an engagements CSV (docs/34); plans unless --apply
 #   ./do maintenance <s> [cfg]  run .ai/maintenance/<s>.py against an instance
 #   ./do clean                wipe build artifacts and PID/log files
@@ -172,15 +172,19 @@ cmd_validate() { uv run company-ai validate "$@"; }
 # idea of which dotenv it meant.
 cmd_import_engagements() {
   local file="${1:-}"
-  [ -n "$file" ] || die "usage: ./do import-engagements <csv> [config] [--apply]"
+  [ -n "$file" ] || die "usage: ./do import-engagements <csv> [config] [--apply] [--email-only]"
   shift
-  local cfg="" apply=""
+  local cfg="" apply="" email_only=""
   for a in "$@"; do
-    if [ "$a" = "--apply" ]; then apply="--apply"; else cfg="$a"; fi
+    case "$a" in
+      --apply) apply="--apply" ;;
+      --email-only) email_only="--email-only" ;;
+      *) cfg="$a" ;;
+    esac
   done
   resolve "$cfg"
-  say "engagements import via $(env_label)${apply:+  (APPLY)}"
-  uv run company-ai import-engagements "$file" $apply
+  say "engagements import via $(env_label)${apply:+  (APPLY)}${email_only:+  (email columns only on held touches)}"
+  uv run company-ai import-engagements "$file" $apply $email_only
 }
 
 cmd_maintenance() {

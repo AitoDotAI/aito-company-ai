@@ -175,7 +175,7 @@ TOUCHES = {
         # (relations.LEAKS); only on an outbound mail
         "replied": {"type": "Boolean", "nullable": True},
         "meeting_30d": {"type": "Boolean", "nullable": True},
-        "reply_latency_h": {"type": "Int", "nullable": True},
+        "reply_latency_h": {"type": "Decimal", "nullable": True},  # hours, fractional
         "followups_before_reply": {"type": "Int", "nullable": True},
     },
 }

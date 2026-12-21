@@ -125,12 +125,17 @@ def _row_from_import(raw: dict) -> dict:
     return row
 
 
-def check_import(client: AitoClient, path: Path) -> dict:
+def check_import(client: AitoClient, path: Path, email_only: bool = False) -> dict:
     """Read and check an import file against the instance, collecting every
     problem. Returns the plan: parsed rows split into new / changed /
     unchanged, plus `problems` [(line, message)] and `possible_duplicates`
     (a hand-logged touch on the same contact, channel and day — reported,
-    not refused, since two calls in a day are real)."""
+    not refused, since two calls in a day are real).
+
+    `email_only`: a row whose touch_id is already held writes only its email
+    columns (docs/34 "Email features"); its other fields stay as stored, and
+    its outcome labels are checked against the STORED channel, direction and
+    outcome. A new touch_id is inserted whole, as always."""
     path = Path(path)
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -147,6 +152,8 @@ def check_import(client: AitoClient, path: Path) -> dict:
     existing = {t["touch_id"]: t for t in _all(client, "touches")}
 
     parsed, seen_id, seen_key = [], {}, {}
+    raw_of = {(r.get("touch_id") or "").strip(): r for r in raws}
+    line_of = {(r.get("touch_id") or "").strip(): n for n, r in enumerate(raws, start=2)}
     for line, raw in enumerate(raws, start=2):
         sink: list[str] = []
         token = loaders._COLLECT.set(sink)
@@ -182,9 +189,31 @@ def check_import(client: AitoClient, path: Path) -> dict:
             problems.append((0, f"touch_id {row['touch_id']!r} already belongs to contact "
                                 f"{old['contact_id']!r}, not {row['contact_id']!r}"))
             continue
-        # a file with the older header leaves the email features as they are
-        stored = STORED_COLUMNS if header == IMPORT_COLUMNS else \
-            [c for c in STORED_COLUMNS if c not in loaders.EMAIL_COLUMNS]
+        if email_only:
+            sink: list[str] = []
+            token = loaders._COLLECT.set(sink)
+            try:   # the labels must agree with what is stored, not with the file
+                loaders.parse_email({**{c: raw_of[row["touch_id"]].get(c, "") for c in loaders.EMAIL_COLUMNS},
+                                     "channel": old["channel"], "direction": old.get("direction"),
+                                     "outcome": old["outcome"]}, stored=True)
+            finally:
+                loaders._COLLECT.reset(token)
+            if sink:
+                problems.extend((line_of[row["touch_id"]], f"{m} (stored outcome {old['outcome']!r}, "
+                                 f"channel {old['channel']!r})") for m in sink)
+                continue
+            stored = list(loaders.EMAIL_COLUMNS)
+        elif header == IMPORT_COLUMNS:
+            stored = STORED_COLUMNS
+        else:
+            # a file with the older header leaves the email features as they
+            # are, so it may not move the outcome they were checked against
+            if old.get("replied") is not None and row["outcome"] != old["outcome"]:
+                problems.append((line_of[row["touch_id"]],
+                                 f"outcome {old['outcome']!r} -> {row['outcome']!r} on a touch with "
+                                 "email labels; re-import it with the email columns"))
+                continue
+            stored = [c for c in STORED_COLUMNS if c not in loaders.EMAIL_COLUMNS]
         diff = {c: row.get(c) for c in stored if old.get(c) != row.get(c)}
         (changed if diff else unchanged).append((row, diff))
 
@@ -199,11 +228,12 @@ def check_import(client: AitoClient, path: Path) -> dict:
             "unchanged": unchanged, "possible_duplicates": possible_duplicates}
 
 
-def import_csv(client: AitoClient, path: Path, apply: bool = False) -> dict:
+def import_csv(client: AitoClient, path: Path, apply: bool = False,
+               email_only: bool = False) -> dict:
     """Check, then (with apply) write: insert new rows, update changed ones in
     place by touch_id, and resequence every contact touched. Nothing is written
     if any row is refused."""
-    plan = check_import(client, path)
+    plan = check_import(client, path, email_only=email_only)
     plan["applied"] = False
     if plan["problems"] or not apply:
         return plan
