@@ -54,7 +54,7 @@ def _eight(cs: list[str]) -> list[dict]:
         _mail("gm-e1", a, "2026-03-02T09:10:00"),
         _mail("gm-e2", a, "2026-03-09T09:20:00", email_context="follow_up", opener="apology",
               touch_no_in_thread="2", first_touch_to_person="false", outcome="reply",
-              replied="true", reply_latency_h="5", followups_before_reply="1"),
+              replied="true", reply_latency_h="5.5", followups_before_reply="1"),
         _mail("gm-e3", b, "2026-03-03T13:00:00", opener="event_reference", event="slush",
               source="warm", cta="specific_slots", slots_offered="2",
               outcome="meeting_booked", replied="true", meeting_30d="true",
@@ -64,8 +64,10 @@ def _eight(cs: list[str]) -> list[dict]:
               link_targets="demo docs", links="2"),
         _mail("gm-e5", c, "2026-04-01T08:30:00", opener="about_us", value_prop="false",
               personalisation="0", cta="none", proof="none", link_targets="", links="0"),
+        # a meeting within 30 days without a reply to this mail (it came another way)
         _mail("gm-e6", c, "2026-04-08T08:30:00", email_context="follow_up", opener="other",
-              subject_style="reply_re", touch_no_in_thread="2", first_touch_to_person="false"),
+              subject_style="reply_re", touch_no_in_thread="2", first_touch_to_person="false",
+              meeting_30d="true", followups_before_reply="1"),
         _mail("gm-e7", c, "2026-04-15T08:30:00", email_context="follow_up", opener="news_hook",
               subject_style="reply_re", touch_no_in_thread="3", first_touch_to_person="false",
               phone_in_mail="true", cta="call_announce"),
@@ -102,6 +104,8 @@ def test_an_import_stores_the_email_features_typed(t: bt.TestCaseRun) -> None:
     assert by["gm-e3"]["meeting_30d"] is True and by["gm-e3"]["reply_latency_h"] == 20
     assert by["gm-e3"]["event"] == "slush"
     assert by["gm-e1"].get("reply_latency_h") is None, "no reply, no latency"
+    assert by["gm-e2"]["reply_latency_h"] == 5.5, "hours are fractional"
+    assert by["gm-e6"]["meeting_30d"] is True and by["gm-e6"]["replied"] is False
 
     again = engagements.import_csv(client, path, apply=True)
     t.h1("Re-imported")
@@ -150,13 +154,16 @@ def test_every_bad_email_value_is_refused(t: bt.TestCaseRun) -> None:
         _mail("xb", cid, "2026-06-01T19:00:00", event="slush helsinki"),
         _mail("xc", cid, "2026-06-01T20:00:00", direction="in", outcome="reply",
               reply_sentiment="neutral", replied="true"),               # labels on an inbound mail
+        _mail("xd", cid, "2026-06-01T21:00:00", direction=""),            # labels, no direction
+        _mail("xe", cid, "2026-06-01T22:00:00", outcome="reply", replied="true",
+              reply_latency_h="soon"),
         _mail("ok", cid, "2026-06-02T09:00:00"),
     ]
     plan = engagements.import_csv(client, _write(_tmp("bad.csv"), bad), apply=True)
     t.h1("The report")
     t.tln(engagements.render_plan(plan))
     refused = {line for line, _ in plan["problems"]}
-    assert refused == set(range(2, 14)) and not plan["applied"], refused   # every bad row, not "ok"
+    assert refused == set(range(2, 16)) and not plan["applied"], refused   # every bad row, not "ok"
     assert client.count("touches") == before, "a refused import wrote rows"
 
 
@@ -183,8 +190,8 @@ def test_the_outcome_labels_are_never_drivers(t: bt.TestCaseRun) -> None:
     t.h1("What a relation over replied leaves out")
     for label in OUTCOME_LABELS[:2]:
         out = set(relations.excluded_fields("touches", label))
-        t.tln(f"  {label}: excludes {sorted(out & {*OUTCOME_LABELS, 'outcome', 'booked'})}")
-        assert {*OUTCOME_LABELS, "outcome", "booked"} <= out
+        t.tln(f"  {label}: excludes {sorted(out & {*OUTCOME_LABELS, 'outcome', 'booked', 'reply_sentiment'})}")
+        assert {*OUTCOME_LABELS, "outcome", "booked", "reply_sentiment"} <= out
     t.h1("Which opener goes with a reply: one _relate")
     rel = relations.relate(client, "touches", {"replied": True}, where={"channel": "email"},
                            keep=["proof", "link_targets"], top_n=100)
@@ -213,3 +220,84 @@ def test_log_touch_takes_the_email_fields(t: bt.TestCaseRun) -> None:
         t.tln(f"\nan email feature on a call is refused: {str(e).split(';')[0]}")
     else:
         raise AssertionError("opener on a call was accepted")
+
+
+def test_email_only_fills_an_existing_touch_and_keeps_its_hand_logged_fields(t: bt.TestCaseRun) -> None:
+    """CRO, 21.12: 141 of the real mails are touches already held, some logged
+    by hand with notes, a hook and a next action. In email-only mode a row for
+    a touch already held writes only the email columns; the rest stays as it
+    was. Its labels are checked against the STORED outcome. A new touch_id in
+    the same file is inserted whole."""
+    client = _client()
+    _seed(client)
+    a, b = _contacts(client, 2)
+    hand = log.log_touch(client, a, "email", None, "reply", ts=datetime(2026, 5, 6, 9, 0),
+                         direction="out", gmail_thread_id="th-h2", hook="their ERP move",
+                         notes="asked for pricing", next_action="send pricing",
+                         next_action_due="2026-05-08", source="warm")
+    other = log.log_touch(client, b, "email", None, "no_reply", ts=datetime(2026, 5, 7, 9, 0),
+                          direction="out", notes="no answer yet")
+    before = client.count("touches")
+    rows = [
+        # the CRO's file has its own idea of the legacy fields: blank notes, another hook
+        _mail(hand["touch_id"], a, "2026-05-06T09:00:00", gmail_thread_id="th-h2",
+              outcome="reply", replied="true", reply_latency_h="3", opener="news_hook",
+              source="cold", hook="", notes=""),
+        _mail("gm-new1", b, "2026-05-10T09:00:00"),
+    ]
+    path = _write(_tmp("email-only.csv"), rows)
+    plan = engagements.import_csv(client, path, apply=True, email_only=True)
+    t.h1("Email-only: a held touch gets its email columns, nothing else")
+    t.tln(engagements.render_plan(plan))
+    assert not plan["problems"] and len(plan["new"]) == 1 and len(plan["changed"]) == 1
+    changed = set(plan["changed"][0][1])
+    assert changed <= set(engagements.loaders.EMAIL_COLUMNS), changed - set(engagements.loaders.EMAIL_COLUMNS)
+    after = client.query({"from": "touches", "where": {"touch_id": hand["touch_id"]}})["hits"][0]
+    kept = {k: after.get(k) for k in ("hook", "notes", "next_action", "next_action_due", "source", "outcome")}
+    t.tln(f"  kept: {json.dumps(kept)}")
+    t.tln(f"  filled: opener={after['opener']}, replied={after['replied']}, reply_latency_h={after['reply_latency_h']}")
+    assert kept == {"hook": "their ERP move", "notes": "asked for pricing", "next_action": "send pricing",
+                    "next_action_due": "2026-05-08", "source": "warm", "outcome": "reply"}
+    assert client.count("touches") == before + 1
+
+    t.h1("A label that contradicts the STORED outcome is refused")
+    bad = _write(_tmp("email-only-bad.csv"), [
+        _mail(other["touch_id"], b, "2026-05-07T09:00:00", outcome="reply", replied="true")])
+    plan = engagements.import_csv(client, bad, apply=True, email_only=True)
+    t.tln(engagements.render_plan(plan))
+    assert plan["problems"] and not plan["applied"]
+    assert "stored outcome" in plan["problems"][0][1]
+
+
+def test_an_old_header_reimport_keeps_the_features_and_cannot_move_the_outcome(t: bt.TestCaseRun) -> None:
+    """CPO review of #111: a file with the older header over a touch that has
+    email features leaves them as they are, and may not change the outcome
+    they were checked against (that would leave replied=true on a no_reply)."""
+    client = _client()
+    _seed(client)
+    cid = _contacts(client, 1)[0]
+    mail = _mail("gm-k1", cid, "2026-07-01T09:00:00", outcome="reply", replied="true",
+                 reply_latency_h="2.5", opener="news_hook", notes="first version")
+    engagements.import_csv(client, _write(_tmp("k1.csv"), [mail]), apply=True)
+
+    def legacy(path, **kw):
+        row = {**{c: mail.get(c, "") for c in engagements.LEGACY_IMPORT_COLUMNS}, **kw}
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            f.write(",".join(engagements.LEGACY_IMPORT_COLUMNS) + "\n")
+            f.write(",".join(row[c] for c in engagements.LEGACY_IMPORT_COLUMNS) + "\n")
+        return path
+
+    plan = engagements.import_csv(client, legacy(_tmp("k2.csv"), notes="second version"), apply=True)
+    t.h1("The older header, a new note: the note changes, the features stay")
+    t.tln(engagements.render_plan(plan))
+    assert [sorted(d) for _, d in plan["changed"]] == [["notes"]]
+    after = client.query({"from": "touches", "where": {"touch_id": "gm-k1"}})["hits"][0]
+    t.tln(f"  notes={after['notes']}, opener={after['opener']}, replied={after['replied']}, "
+          f"reply_latency_h={after['reply_latency_h']}")
+    assert (after["opener"], after["replied"], after["reply_latency_h"]) == ("news_hook", True, 2.5)
+
+    plan = engagements.import_csv(client, legacy(_tmp("k3.csv"), outcome="no_reply"), apply=True)
+    t.h1("The older header may not move the outcome under the labels")
+    t.tln(engagements.render_plan(plan))
+    assert plan["problems"] and not plan["applied"]
+    assert client.query({"from": "touches", "where": {"touch_id": "gm-k1"}})["hits"][0]["outcome"] == "reply"
