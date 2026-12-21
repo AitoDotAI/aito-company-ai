@@ -9,6 +9,7 @@ drops touches first; run load-rolodex before load-touches.
 
 import contextvars
 import csv
+import math
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -220,8 +221,8 @@ def parse_email(row: dict, stored: bool = False) -> dict:
             except ValueError:
                 x = None
                 _require(False, f"{field} is not a number: {given[field]!r}", row)
-            if x is not None:
-                _require(x >= 0, f"{field} is negative: {x}", row)
+            if x is not None:   # inf and nan parse, but are not JSON and not hours
+                _require(math.isfinite(x) and x >= 0, f"{field} is not a finite, non-negative number: {x}", row)
             out[field] = x
     if out["personalisation"] is not None:
         _require(out["personalisation"] <= schema.PERSONALISATION_MAX,
