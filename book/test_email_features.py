@@ -157,13 +157,15 @@ def test_every_bad_email_value_is_refused(t: bt.TestCaseRun) -> None:
         _mail("xd", cid, "2026-06-01T21:00:00", direction=""),            # labels, no direction
         _mail("xe", cid, "2026-06-01T22:00:00", outcome="reply", replied="true",
               reply_latency_h="soon"),
+        _mail("xf", cid, "2026-06-01T23:00:00", outcome="reply", replied="true",
+              reply_latency_h="inf"),                                 # not finite: not JSON
         _mail("ok", cid, "2026-06-02T09:00:00"),
     ]
     plan = engagements.import_csv(client, _write(_tmp("bad.csv"), bad), apply=True)
     t.h1("The report")
     t.tln(engagements.render_plan(plan))
     refused = {line for line, _ in plan["problems"]}
-    assert refused == set(range(2, 16)) and not plan["applied"], refused   # every bad row, not "ok"
+    assert refused == set(range(2, 17)) and not plan["applied"], refused   # every bad row, not "ok"
     assert client.count("touches") == before, "a refused import wrote rows"
 
 
