@@ -23,12 +23,14 @@ from pathlib import Path
 from . import changelog, loaders, schema, search
 from .aito import AitoClient, AitoError
 
-# the import's columns, in order (the contract the backfill is written to)
-IMPORT_COLUMNS = ["touch_id", "contact_id", "deal_id", "ts", "channel", "direction",
+# the import's columns, in order (the contract the backfill is written to).
+# The header before the email features (docs/34) still imports.
+LEGACY_IMPORT_COLUMNS = ["touch_id", "contact_id", "deal_id", "ts", "channel", "direction",
                   "outcome", "answered_by", "linkedin_kind", "meeting_kind",
                   "reply_sentiment", "source", "hook", "template", "language",
                   "gmail_thread_id", "calendar_event_id", "next_action",
                   "next_action_due", "notes"]
+IMPORT_COLUMNS = LEGACY_IMPORT_COLUMNS + loaders.EMAIL_COLUMNS
 # the columns of a touch that resequence derives
 SEQUENCE_COLUMNS = ("days_since_prev_touch", "step", "company_id")
 FUNNEL_FLAGS = ("ever_touched", "ever_reached", "ever_conversation", "ever_meeting")
@@ -113,7 +115,7 @@ def _row_from_import(raw: dict) -> dict:
     """An import row in the shape parse_touch_row checks: the import leaves out
     weekday and window, which are functions of ts, so derive them here; a bad
     ts is left for the parser to report."""
-    row = {c: (raw.get(c) or "").strip() for c in IMPORT_COLUMNS}
+    row = {c: (raw.get(c) or "").strip() for c in IMPORT_COLUMNS if c in raw}
     try:
         ts = dt.datetime.fromisoformat(row["ts"])
         row["weekday"] = schema.WEEKDAYS[ts.weekday()]
@@ -135,9 +137,9 @@ def check_import(client: AitoClient, path: Path) -> dict:
         header = reader.fieldnames or []
         raws = list(reader)
     problems: list[tuple[int, str]] = []
-    if header != IMPORT_COLUMNS:
+    if header not in (IMPORT_COLUMNS, LEGACY_IMPORT_COLUMNS):
         problems.append((1, f"header must be exactly: {','.join(IMPORT_COLUMNS)}"
-                            f" — got: {','.join(header)}"))
+                            f" (or without the email columns after notes) — got: {','.join(header)}"))
         return {"rows": len(raws), "problems": problems}
 
     contact_ids = {c["contact_id"] for c in _all(client, "contacts")}
@@ -180,7 +182,10 @@ def check_import(client: AitoClient, path: Path) -> dict:
             problems.append((0, f"touch_id {row['touch_id']!r} already belongs to contact "
                                 f"{old['contact_id']!r}, not {row['contact_id']!r}"))
             continue
-        diff = {c: row.get(c) for c in STORED_COLUMNS if old.get(c) != row.get(c)}
+        # a file with the older header leaves the email features as they are
+        stored = STORED_COLUMNS if header == IMPORT_COLUMNS else \
+            [c for c in STORED_COLUMNS if c not in loaders.EMAIL_COLUMNS]
+        diff = {c: row.get(c) for c in stored if old.get(c) != row.get(c)}
         (changed if diff else unchanged).append((row, diff))
 
     hand_logged = defaultdict(list)

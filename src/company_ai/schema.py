@@ -151,6 +151,32 @@ TOUCHES = {
         "time_known": {"type": "Boolean", "nullable": True},
         "company_id": {"type": "String", "nullable": True, "link": "companies.company_id"},
         "step": {"type": "Int", "nullable": True},
+        # --- an outbound email's features (docs/34 "Email features"), only on
+        # channel = email; vocabularies below (EMAIL_CONTEXTS ... LINK_TARGETS)
+        "email_context": {"type": "String", "nullable": True},
+        "event": {"type": "String", "nullable": True},
+        "subject_style": {"type": "String", "nullable": True},
+        "opener": {"type": "String", "nullable": True},
+        "value_prop": {"type": "Boolean", "nullable": True},
+        "proof": {"type": "Text", "analyzer": "whitespace", "nullable": True},
+        "cta": {"type": "String", "nullable": True},
+        "personalisation": {"type": "Int", "nullable": True},       # 0-3
+        "words": {"type": "Int", "nullable": True},
+        "paragraphs": {"type": "Int", "nullable": True},
+        "links": {"type": "Int", "nullable": True},
+        "link_targets": {"type": "Text", "analyzer": "whitespace", "nullable": True},
+        "images_inline": {"type": "Int", "nullable": True},
+        "attachments": {"type": "Int", "nullable": True},
+        "slots_offered": {"type": "Int", "nullable": True},
+        "touch_no_in_thread": {"type": "Int", "nullable": True},
+        "phone_in_mail": {"type": "Boolean", "nullable": True},
+        "first_touch_to_person": {"type": "Boolean", "nullable": True},
+        # what came of the mail: known only after it, so never a driver
+        # (relations.LEAKS); only on an outbound mail
+        "replied": {"type": "Boolean", "nullable": True},
+        "meeting_30d": {"type": "Boolean", "nullable": True},
+        "reply_latency_h": {"type": "Int", "nullable": True},
+        "followups_before_reply": {"type": "Int", "nullable": True},
     },
 }
 
@@ -933,6 +959,17 @@ MEETING_KINDS = {"first", "follow_up", "demo", "technical", "pilot", "negotiatio
 REPLY_SENTIMENTS = {"positive", "neutral", "polite_no", "negative"}
 LANGUAGES = {"fi", "en", "sv"}
 HOOK_MAX = 120   # a hook is an angle, not a message; longer is a notes field
+# an outbound email's features (docs/34 "Email features"): fixed, from the CRO
+# lane's 2026 outbound mails; a new value is added here first
+EMAIL_CONTEXTS = {"first_touch", "follow_up", "post_meeting", "inbound_reply"}
+SUBJECT_STYLES = {"reply_re", "benefit", "question", "personal", "meeting_logistics", "other"}
+OPENERS = {"needs_first", "shared_history", "referral_name", "event_reference", "about_us",
+           "news_hook", "apology", "other"}
+PROOFS = {"none", "customer_case", "number", "screenshot", "demo_link", "benchmark"}
+CTAS = {"specific_slots", "open_question", "call_announce", "yes_no", "booking_link", "none"}
+LINK_TARGETS = {"demo", "docs", "benchmark", "blog", "github", "site", "pricing", "console",
+                "booking", "file"}
+PERSONALISATION_MAX = 3
 OUTCOMES = {
     "no_answer",
     "callback_requested",

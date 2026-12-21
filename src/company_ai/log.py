@@ -190,17 +190,18 @@ def log_touch(
     next_action_due: str | None = None,
     notes: str | None = None,
     ts: datetime | None = None,
-    **engagement: str | None,
+    **engagement: str | int | bool | None,
 ) -> dict:
     """Log one engagement. `engagement` takes the optional details of docs/34
     (deal_id, direction, answered_by, linkedin_kind, meeting_kind,
     reply_sentiment, source, hook, template, language, gmail_thread_id,
-    calendar_event_id); an unknown name is refused. `window` may be None: it is
+    calendar_event_id) and an email's features (docs/34 "Email features",
+    loaders.EMAIL_COLUMNS); an unknown name is refused. `window` may be None: it is
     then the call window `ts` falls in. Afterwards the contact is resequenced,
     so its step numbers and its funnel flags include this touch."""
     from . import engagements
-    from .loaders import ENGAGEMENT_COLUMNS
-    unknown = set(engagement) - set(ENGAGEMENT_COLUMNS)
+    from .loaders import EMAIL_COLUMNS, ENGAGEMENT_COLUMNS, _as_text
+    unknown = set(engagement) - set(ENGAGEMENT_COLUMNS) - set(EMAIL_COLUMNS)
     if unknown:
         raise AssertionError(f"unknown engagement field(s) {sorted(unknown)}")
     explicit_ts = ts
@@ -216,7 +217,7 @@ def log_touch(
         "next_action": next_action or "",
         "next_action_due": next_action_due or "",
         "notes": notes or "",
-        **{k: v or "" for k, v in engagement.items()},
+        **{k: _as_text(v) for k, v in engagement.items()},   # 0 and False stay values
     }
     # existence checks read the one row asked about, not the table
     contact_ids = {h["contact_id"] for h in client.query(
