@@ -123,24 +123,30 @@ def build_vectors(client: AitoClient, embed) -> int:
     return client.count("search_vectors")
 
 
+class SemanticUnavailable(RuntimeError):
+    """The semantic signal couldn't run for this query: the embeddings call
+    failed, or the vector index isn't built. ranked() falls back to text-match
+    and reports the reason (td-20261122125152890168); a direct caller sees it
+    raised, not an empty page that looks like "nothing is near"."""
+
+
 def _vector_candidates(client: AitoClient, embed, query: str, kind: str | None,
                        n: int, superseded: list[str] | None = None) -> list[dict]:
     """Retrieve by embedding similarity: embed the query, `$nearest` over
-    `search_vectors` (cosine), most similar first. Returns [{item_id, $similarity}]
-    or [] if the vector index isn't built yet (never reindexed with embeddings) —
-    a missing index degrades to text-match, it does not raise. `kind` sits in
+    `search_vectors` (cosine), most similar first. Returns [{item_id, $similarity}].
+    Raises SemanticUnavailable when the vector index isn't built or the
+    embeddings call fails; ranked() turns that into text-match plus the
+    reason. `kind` sits in
     the where BESIDE `$nearest`, so Aito pre-filters before ranking
     (td-20261106231240519861): filtering after a whole-index `$nearest` gave a
     doc search 0 docs on the seed, the over-fetch filled with deals and facts.
     Not `hybrid`, which drops a where today (td-20261106212749485497)."""
     if not _vectors_ready(client):
-        return []
+        raise SemanticUnavailable("no vector index (search_vectors): run reindex with embeddings")
     try:
         qvec = embed([query])[0]
-    except Exception:
-        # a transient embeddings failure (outage, rate-limit, bad key) degrades to
-        # text-match — it must not take the whole search endpoint down (docs/23).
-        return []
+    except Exception as e:  # noqa: BLE001 — an outage, a rate limit or a bad key
+        raise SemanticUnavailable(f"embeddings call failed: {type(e).__name__}: {e}") from e
     nearest = {"$nearest": {"near": {"vec": qvec}, "limit": max(n * 3, 30)}}
     request = {"from": "search_vectors",
                "where": {"kind": kind, **nearest} if kind else nearest,
@@ -354,8 +360,13 @@ def ranked(client: AitoClient, query: str, kind: str | None = None,
 
     # semantic candidates — may include items text-match never found (the point)
     vec_rank: dict[str, int] = {}
+    semantic_unavailable = None
     if embed is not None:
-        vhits = _vector_candidates(client, embed, query, kind, max(top_n * 4, 50), superseded)
+        # a failure degrades to text-match (docs/23), and says so
+        try:
+            vhits = _vector_candidates(client, embed, query, kind, max(top_n * 4, 50), superseded)
+        except SemanticUnavailable as e:
+            vhits, semantic_unavailable = [], str(e)
         if vhits:
             result.calls.append(("_query", {"$nearest": "search_vectors"}, {"hits": len(vhits)}))
         for i, h in enumerate(vhits):
@@ -417,7 +428,8 @@ def ranked(client: AitoClient, query: str, kind: str | None = None,
         if h["kind"] == "doc" and "thin" not in h:
             h["thin"] = thin.get(h["source_id"], False)
     result.derived = {"query": query, "kind": kind, "count": len(hits), "hits": hits,
-                      "learned": bool(learned_pos), "semantic": bool(vec_rank)}
+                      "learned": bool(learned_pos), "semantic": bool(vec_rank),
+                      "semantic_unavailable": semantic_unavailable}
     return result
 
 
