@@ -7,4 +7,5 @@ topic suggestions: ['pilot', 'genco']
 # context: the company's prior notes + similar
 
 same-company notes: ['Daily note — Genco pilot kickoff', 'Genco account plan']
-similar (search): ['Genco account plan', 'Daily note — Genco pilot kickoff', 'Pymt Oy — renewal risk']
+similar (search): ['Daily note — Genco pilot kickoff', 'Genco account plan', 'Nakatomi OÜ — account plan']
+similar scores: Daily note — Genco pilot=3.74, Genco account plan=3.59, Nakatomi OÜ — account pl=1.32, Pymt Oy — renewal risk=1.08

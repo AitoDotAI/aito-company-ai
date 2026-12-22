@@ -22,6 +22,9 @@ def test_a_doc_search_returns_docs_not_an_empty_page(t: bt.TestCaseRun) -> None:
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
     loaders.load_documents(client, SEED_DIR)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
+    loaders.clear_table(client, "facts")
     stats = search.build_index(client, embed=embedder)
     docs = stats["by_kind"]["doc"]
     t.h1(f"index: {stats['by_kind']}")
