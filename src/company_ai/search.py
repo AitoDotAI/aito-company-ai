@@ -11,6 +11,7 @@ impression logging, clicks via dashboard + MCP, then an impressions-trained
 ranking) is the parked second step — docs/23, `.ai/tasks/09`.
 """
 
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -19,6 +20,8 @@ from itertools import zip_longest
 
 from . import schema
 from .aito import AitoClient, AitoError
+
+_log = logging.getLogger(__name__)
 
 # Unicode word characters (minus underscore) so accented and non-Latin query
 # terms survive tokenization — an ASCII-only class treats ä ö å ü ß … as
@@ -126,8 +129,15 @@ def build_vectors(client: AitoClient, embed) -> int:
 class SemanticUnavailable(RuntimeError):
     """The semantic signal couldn't run for this query: the embeddings call
     failed, or the vector index isn't built. ranked() falls back to text-match
-    and reports the reason (td-20261122125152890168); a direct caller sees it
-    raised, not an empty page that looks like "nothing is near"."""
+    and reports `code` (td-20261122125152890168); a direct caller sees it
+    raised, not an empty page that looks like "nothing is near". `code` is
+    what a client sees ("no_vector_index", "embeddings_failed:<class>"); the
+    message, which can carry a provider's endpoint or request details, goes
+    to the server log only."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"{code}: {detail}")
+        self.code = code
 
 
 def _vector_candidates(client: AitoClient, embed, query: str, kind: str | None,
@@ -142,11 +152,11 @@ def _vector_candidates(client: AitoClient, embed, query: str, kind: str | None,
     doc search 0 docs on the seed, the over-fetch filled with deals and facts.
     Not `hybrid`, which drops a where today (td-20261106212749485497)."""
     if not _vectors_ready(client):
-        raise SemanticUnavailable("no vector index (search_vectors): run reindex with embeddings")
+        raise SemanticUnavailable("no_vector_index", "search_vectors is missing: run reindex with embeddings")
     try:
         qvec = embed([query])[0]
     except Exception as e:  # noqa: BLE001 — an outage, a rate limit or a bad key
-        raise SemanticUnavailable(f"embeddings call failed: {type(e).__name__}: {e}") from e
+        raise SemanticUnavailable(f"embeddings_failed:{type(e).__name__}", str(e)) from e
     nearest = {"$nearest": {"near": {"vec": qvec}, "limit": max(n * 3, 30)}}
     request = {"from": "search_vectors",
                "where": {"kind": kind, **nearest} if kind else nearest,
@@ -366,7 +376,8 @@ def ranked(client: AitoClient, query: str, kind: str | None = None,
         try:
             vhits = _vector_candidates(client, embed, query, kind, max(top_n * 4, 50), superseded)
         except SemanticUnavailable as e:
-            vhits, semantic_unavailable = [], str(e)
+            _log.warning("semantic search off for this query: %s", e)   # the detail, server-side
+            vhits, semantic_unavailable = [], e.code
         if vhits:
             result.calls.append(("_query", {"$nearest": "search_vectors"}, {"hits": len(vhits)}))
         for i, h in enumerate(vhits):
