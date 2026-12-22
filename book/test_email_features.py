@@ -164,6 +164,9 @@ def test_every_bad_email_value_is_refused(t: bt.TestCaseRun) -> None:
     plan = engagements.import_csv(client, _write(_tmp("bad.csv"), bad), apply=True)
     t.h1("The report")
     t.tln(engagements.render_plan(plan))
+    # a blank direction is not "inbound": the message says what the row holds (#111 follow-up)
+    xd = [m for line, m in plan["problems"] if line == 14]
+    assert xd and "direction ''" in xd[0] and "inbound" not in xd[0], xd
     refused = {line for line, _ in plan["problems"]}
     assert refused == set(range(2, 17)) and not plan["applied"], refused   # every bad row, not "ok"
     assert client.count("touches") == before, "a refused import wrote rows"
