@@ -651,6 +651,7 @@ select:focus { outline:none; border-color:var(--purple); }
   white-space:nowrap; max-width:340px; overflow:hidden; text-overflow:ellipsis; }
 .sheet td.num { text-align:right; color:var(--ink); }
 .sheet tr:hover td { background:var(--tint); }
+.sheet tr.partial td { color:var(--ink-dim); font-style:italic; }   /* the current week, partial until Sunday (docs/34) */
 
 /* panels + states */
 .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px;

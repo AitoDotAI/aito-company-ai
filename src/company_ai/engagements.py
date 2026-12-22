@@ -299,7 +299,11 @@ def _rate(num: int, den: int) -> float | None:
 
 def weekly(client: AitoClient, as_of: dt.date, weeks: int = 8) -> dict:
     """The engagement KPIs per ISO week, the last `weeks` weeks up to `as_of`.
-    Every rate carries its denominator, and a rate over nothing is null."""
+    Every rate carries its denominator, and a rate over nothing is null. Each
+    week says how many of its days are in the window (`days`) and whether it is
+    `complete`: the current week is partial until Sunday."""
+    if weeks < 1:
+        raise ValueError(f"weeks must be at least 1, got {weeks}")
     # the Monday `weeks - 1` weeks before the week of as_of: `weeks` whole ISO
     # weeks, the last one current (td-20261105090816359072)
     start = as_of - dt.timedelta(days=7 * (weeks - 1) + as_of.weekday())
@@ -341,6 +345,8 @@ def weekly(client: AitoClient, as_of: dt.date, weeks: int = 8) -> dict:
         booked = sum(1 for t in ts if t["outcome"] == "meeting_booked")
         series.append({
             "week": wk,
+            "days": (min(d + dt.timedelta(days=6), as_of) - d).days + 1,
+            "complete": d + dt.timedelta(days=6) <= as_of,
             "engagements": len(ts),
             "by_channel": dict(sorted(Counter(t["channel"] for t in out).items())),
             "inbound": len(ts) - len(out),
