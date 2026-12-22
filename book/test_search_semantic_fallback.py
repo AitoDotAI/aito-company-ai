@@ -9,6 +9,8 @@ reason, so the agent and the books can see it. A fake embedder stands in for
 Azure, so this runs without an embeddings deployment. Requires a running Aito
 instance."""
 
+import json
+
 import booktest as bt
 
 from company_ai import loaders, schema, search
@@ -58,7 +60,10 @@ def test_an_embeddings_failure_is_named_not_an_empty_page(t: bt.TestCaseRun) -> 
     t.tln(f"  hits: {[h['title'] for h in out['hits']]}")
     t.tln(f"  semantic: {out['semantic']}, semantic_unavailable: {out['semantic_unavailable']}")
     assert out["hits"] and out["semantic"] is False
-    assert "429" in out["semantic_unavailable"]
+    # a reason code only: a provider's message can carry its endpoint, deployment or
+    # request details, so it stays in the server log (CPO review of #114)
+    assert out["semantic_unavailable"] == "embeddings_failed:RuntimeError"
+    assert "429" not in json.dumps(out) and "rate limited" not in json.dumps(out)
 
     t.h1("With the embedder up, nothing is reported")
     ok = search.ranked(client, "ideal customer profile", kind="doc", top_n=3, embed=_flat).derived
@@ -74,7 +79,7 @@ def test_no_vector_index_is_named_too(t: bt.TestCaseRun) -> None:
     out = search.ranked(client, "ideal customer profile", kind="doc", top_n=3, embed=_flat).derived
     t.h1("Embeddings configured, but the vector index was never built")
     t.tln(f"  semantic: {out['semantic']}, semantic_unavailable: {out['semantic_unavailable']}")
-    assert out["semantic"] is False and "vector index" in out["semantic_unavailable"]
+    assert out["semantic"] is False and out["semantic_unavailable"] == "no_vector_index"
     none = search.ranked(client, "ideal customer profile", kind="doc", top_n=3).derived
     t.h1("No embeddings configured: text-match by design, nothing to report")
     t.tln(f"  semantic_unavailable: {none['semantic_unavailable']}")
