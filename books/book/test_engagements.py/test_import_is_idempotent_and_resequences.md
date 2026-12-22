@@ -37,7 +37,6 @@ se001 last_touch_date 2026-06-03 -> 2026-09-16
 
 # Weekly KPIs over it
 
-{"by_channel": {}, "calls": 0, "calls_answered_by_person": null, "calls_with_answered_by": 0, "email_replies_in": 0, "emails_out": 0, "engagements": 0, "inbound": 0, "meetings_booked": 0, "meetings_held": 0, "meetings_per_10_first_touches": null, "new_contacts_touched": 0, "web_onward_click_rate": null, "web_sessions": 0, "week": "2026-W34"}
 {"by_channel": {"linkedin": 1}, "calls": 0, "calls_answered_by_person": null, "calls_with_answered_by": 0, "email_replies_in": 0, "emails_out": 0, "engagements": 1, "inbound": 0, "meetings_booked": 0, "meetings_held": 0, "meetings_per_10_first_touches": 0.0, "new_contacts_touched": 1, "web_onward_click_rate": null, "web_sessions": 0, "week": "2026-W35"}
 {"by_channel": {"email": 1}, "calls": 0, "calls_answered_by_person": null, "calls_with_answered_by": 0, "email_replies_in": 1, "emails_out": 1, "engagements": 2, "inbound": 1, "meetings_booked": 0, "meetings_held": 0, "meetings_per_10_first_touches": null, "new_contacts_touched": 0, "web_onward_click_rate": null, "web_sessions": 0, "week": "2026-W36"}
 {"by_channel": {"call": 1}, "calls": 1, "calls_answered_by_person": 1.0, "calls_with_answered_by": 1, "email_replies_in": 0, "emails_out": 0, "engagements": 1, "inbound": 0, "meetings_booked": 1, "meetings_held": 0, "meetings_per_10_first_touches": null, "new_contacts_touched": 0, "web_onward_click_rate": null, "web_sessions": 0, "week": "2026-W37"}

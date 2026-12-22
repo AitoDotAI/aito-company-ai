@@ -300,7 +300,9 @@ def _rate(num: int, den: int) -> float | None:
 def weekly(client: AitoClient, as_of: dt.date, weeks: int = 8) -> dict:
     """The engagement KPIs per ISO week, the last `weeks` weeks up to `as_of`.
     Every rate carries its denominator, and a rate over nothing is null."""
-    start = as_of - dt.timedelta(days=7 * weeks - 1 + as_of.weekday())
+    # the Monday `weeks - 1` weeks before the week of as_of: `weeks` whole ISO
+    # weeks, the last one current (td-20261105090816359072)
+    start = as_of - dt.timedelta(days=7 * (weeks - 1) + as_of.weekday())
     # only the window's rows and the fields counted below (was: every touch,
     # every field: 8.5 MB at 100x the seed, td-20261014123607349120)
     rows = [t for t in client.query({
