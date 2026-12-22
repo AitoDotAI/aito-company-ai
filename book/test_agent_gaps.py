@@ -27,6 +27,9 @@ def _seed(client: AitoClient) -> None:
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
     loaders.load_documents(client, SEED_DIR)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
+    loaders.clear_table(client, "facts")
     search.build_index(client)
 
 
@@ -55,6 +58,11 @@ def test_semantic_and_crosslingual_search_gap(t: bt.TestCaseRun) -> None:
     results = {label: hits(q) for label, q in cases.items()}
     for label, q in cases.items():
         t.tln(f"  [{label}] '{q}'\n      -> {len(results[label])} hits: {results[label]}")
+    t.h1("the same requests with Aito's score: an order between near-equal scores is a tie")
+    for label, q in cases.items():
+        request = search.search(client, q, kind="doc").calls[-1][1]
+        scored = client.query({**request, "select": ["title", "$score"]})["hits"]
+        t.tln(f"  [{label}] " + ", ".join(f"{h['title'][:24]}={h['$score']:.3g}" for h in scored[:5]))
 
     t.h1("the gap, made concrete")
     french = results["French, same intent     "]

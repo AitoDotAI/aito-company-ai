@@ -33,6 +33,10 @@ def _seed(client: AitoClient) -> None:
     loaders.create_schema(client)
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
+    loaders.clear_table(client, "documents")
+    loaders.clear_table(client, "facts")
     search.build_index(client)
     _reset_impressions(client)
 
