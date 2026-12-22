@@ -296,3 +296,27 @@ def test_the_weekly_window_is_whole_iso_weeks_ending_this_week(t: bt.TestCaseRun
     seed_w40 = sum(1 for x in engagements._all(client, "touches")
                    if engagements._week(x["ts"]) == "2026-W40")
     assert wed[0]["engagements"] == seed_w40, "the older week's Monday counts"
+
+
+def test_the_current_week_says_it_is_partial_and_weeks_must_be_positive(t: bt.TestCaseRun) -> None:
+    """CPO follow-up to #112 (td-20261222120840302594): on a Monday the current
+    week is one day old and reads as a drop, so each row says how many of its
+    days are in the window and whether it is complete. weeks < 1 is refused:
+    it used to return an empty series, which no caller can want (rule 3)."""
+    client = _client()
+    _seed(client)
+    t.h1("A Wednesday, weeks=2: last week complete, this week 3 days in")
+    rows = engagements.weekly(client, as_of=date(2026, 10, 7), weeks=2)["weeks"]
+    t.tln(f"  {[(w['week'], w['days'], w['complete']) for w in rows]}")
+    assert [(w["days"], w["complete"]) for w in rows] == [(7, True), (3, False)]
+    t.h1("A Sunday: the current week is complete")
+    sun = engagements.weekly(client, as_of=date(2026, 10, 11), weeks=1)["weeks"]
+    t.tln(f"  {[(w['week'], w['days'], w['complete']) for w in sun]}")
+    assert [(w["days"], w["complete"]) for w in sun] == [(7, True)]
+    t.h1("weeks < 1 is refused")
+    for bad in (0, -1):
+        try:
+            engagements.weekly(client, as_of=date(2026, 10, 7), weeks=bad)
+            raise AssertionError(f"weeks={bad} was accepted")
+        except ValueError as e:
+            t.tln(f"  weeks={bad}: {e}")
