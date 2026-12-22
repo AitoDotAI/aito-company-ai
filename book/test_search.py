@@ -22,7 +22,10 @@ def _seed_index(client: AitoClient):
     fixed pair of documents (reset first, since the store is a shared collection
     now). Returns (stats, {name: doc_id})."""
     loaders.create_schema(client)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
     loaders.clear_table(client, "documents")   # only our two docs, for determinism
+    loaders.clear_table(client, "facts")
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
     ids = {

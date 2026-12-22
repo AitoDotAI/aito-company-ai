@@ -47,6 +47,9 @@ def test_crosslingual_query_flips_from_empty_to_semantic(t: bt.TestCaseRun) -> N
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
     loaders.load_documents(client, SEED_DIR)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
+    loaders.clear_table(client, "facts")
     stats = search.build_index(client, embed=embedder)
     t.h1("index built, with embeddings")
     t.tln(f"indexed {stats['indexed']} items; vectors {stats.get('vectors')}")

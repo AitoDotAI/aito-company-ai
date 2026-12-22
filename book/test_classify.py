@@ -88,6 +88,9 @@ def test_classify_document_uses_the_graph(t: bt.TestCaseRun) -> None:
     loaders.load_rolodex(client, SEED_DIR)
     loaders.load_deals(client, SEED_DIR)
     loaders.load_documents(client, SEED_DIR)
+    # the index unions contacts, deals, documents and facts: every one of them
+    # set here, not left from an earlier book on the shared env (td-20261221100210552160)
+    loaders.clear_table(client, "facts")
     search.build_index(client)
 
     t.h1("classify 'Genco Oy pilot meeting': company + people via the link + topics")
@@ -106,5 +109,9 @@ def test_classify_document_uses_the_graph(t: bt.TestCaseRun) -> None:
                                     company="Genco Oy").derived
     t.tln(f"same-company notes: {[n['title'] for n in ctx['same_company']]}")
     t.tln(f"similar (search): {[h['title'] for h in ctx['similar']][:3]}")
+    # the same request with Aito's score: an order between near-equal scores is a tie
+    request = search.search(client, "Genco Oy pilot meeting", kind="doc", top_n=5).calls[-1][1]
+    scored = client.query({**request, "select": ["title", "$score"]})["hits"]
+    t.tln("similar scores: " + ", ".join(f"{h['title'][:24]}={h['$score']:.3g}" for h in scored[:4]))
     assert any("Genco" in n["title"] for n in ctx["same_company"]), \
         "prior Genco notes are offered as context"
