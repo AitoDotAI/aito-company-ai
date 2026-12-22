@@ -212,6 +212,12 @@ deals by reason.
 This is counting, like `saleskpi.py` — deterministic accounting, not
 prediction (rule 2). A rate over nothing is `null`, shown as "—", never 0.
 
+**Weekly window corrected 22.12.2026** (td-20261105090816359072, PR #112). The
+window is now `weeks` whole ISO weeks, Monday to Sunday, the last one the week
+of `as_of`. Before, it started on a Tuesday: on a Monday the current week was
+left out, and on other days an extra, partial week (missing its Monday) led
+the series. Compare week-on-week numbers across this date with care.
+
 ## What the data is for (next)
 
 Once the rows exist, the questions are Aito queries over them, not new code:

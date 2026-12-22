@@ -272,3 +272,27 @@ def test_a_date_only_engagement_has_no_invented_time(t: bt.TestCaseRun) -> None:
                                                  "time_known", "answered_by")}, sort_keys=True))
     assert got[0].get("hour") is None and got[0]["window"] == "other"
     assert got[0].get("time_known") is False and got[0]["answered_by"] == "person"
+
+
+def test_the_weekly_window_is_whole_iso_weeks_ending_this_week(t: bt.TestCaseRun) -> None:
+    """td-20261105090816359072: `weeks` ISO weeks, Monday to Sunday, the last
+    one the week of `as_of`. The window used to start on a Tuesday: on a
+    Monday the current week was left out, and on any other day an extra,
+    partial week came first (its Monday's touches lost)."""
+    client = _client()
+    _seed(client)
+    cid = _untouched_contact(client)["contact_id"]
+    # a touch on the Monday that opens the older week, and one on the current Monday
+    for ts in (datetime(2026, 9, 28, 9, 0), datetime(2026, 10, 5, 9, 0)):
+        log.log_touch(client, cid, "email", None, "no_reply", ts=ts, direction="out")
+    t.h1("weeks=1 on a Monday: the current week, only")
+    mon = engagements.weekly(client, as_of=date(2026, 10, 5), weeks=1)["weeks"]
+    t.tln(f"  {[(w['week'], w['engagements']) for w in mon]}")
+    assert [w["week"] for w in mon] == ["2026-W41"]
+    t.h1("weeks=2 on a Wednesday: last week and this week, whole")
+    wed = engagements.weekly(client, as_of=date(2026, 10, 7), weeks=2)["weeks"]
+    t.tln(f"  {[(w['week'], w['engagements']) for w in wed]}")
+    assert [w["week"] for w in wed] == ["2026-W40", "2026-W41"]
+    seed_w40 = sum(1 for x in engagements._all(client, "touches")
+                   if engagements._week(x["ts"]) == "2026-W40")
+    assert wed[0]["engagements"] == seed_w40, "the older week's Monday counts"

@@ -255,8 +255,7 @@ def test_reads_and_the_dogfood_queries(t: bt.TestCaseRun) -> None:
             "sessions": 1} in paths["paths"]
 
     t.h1("The weekly KPIs carry the web line")
-    # as_of a Wednesday: weekly() leaves the current week out when as_of is a
-    # Monday (td-20261105090816359072, pre-existing), so the book picks W41 by name
+    # weeks=1: the week of as_of, W41
     weeks = engagements.weekly(client, as_of=date(2026, 10, 7), weeks=1)["weeks"]
     week = next(w for w in weeks if w["week"] == "2026-W41")
     t.tln(json.dumps({k: week[k] for k in ("week", "web_sessions", "web_onward_click_rate")},
