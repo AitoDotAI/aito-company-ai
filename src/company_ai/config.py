@@ -193,6 +193,10 @@ class Config:
     # (Azure only) or "any" (an explicit opt-out). Unset → every LLM call is
     # refused: CRM content never goes out by default.
     llm_data_zone: str = ""
+    # COMPANY_AI_LLM_TOOLS_REASONING_EFFORT: sent with tool calls only. gpt-6 on
+    # Azure refuses function tools in chat/completions unless it is "none";
+    # gpt-5-mini doesn't accept "none". Unset = not sent.
+    llm_tools_reasoning_effort: str = ""
     # COMPANY_AI_OAUTH_STATE: a file the remote-MCP OAuth server keeps its
     # registered clients and (hashed) tokens in, so a restart or deploy does not
     # log the claude.ai / Claude Desktop connector out. Empty = in memory, as
@@ -334,6 +338,7 @@ class Config:
             llm_deployment_assistant=_env_first("COMPANY_AI_LLM_DEPLOYMENT_ASSISTANT").strip(),
             llm_deployment_composer=_env_first("COMPANY_AI_LLM_DEPLOYMENT_COMPOSER").strip(),
             llm_data_zone=_env_first("COMPANY_AI_LLM_DATA_ZONE").strip().lower(),
+            llm_tools_reasoning_effort=_env_first("COMPANY_AI_LLM_TOOLS_REASONING_EFFORT").strip().lower(),
             embed_api_key=_env_first("COMPANY_AI_EMBED_API_KEY", "COMPANY_AI_LLM_API_KEY",
                                      "REACT_APP_OPENAI_MODEL_API_KEY", "OPENAI_API_KEY",
                                      "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_KEY"),

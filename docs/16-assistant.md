@@ -66,6 +66,14 @@ exception only because it is fenced hard:
   At startup the app logs each role's provider, host, deployment and zone
   (`[llm] …`, `llm.describe`). The SKU itself is set when aito-azure provisions
   the deployment. Book: `book/test_llm_roles.py`.
+- **Tool calls on gpt-6 (23.12.2026).** Azure's gpt-6 deployments refuse
+  function tools in chat/completions unless `reasoning_effort` is `none`
+  (unset or `low` → 400). So `COMPANY_AI_LLM_TOOLS_REASONING_EFFORT=none` is
+  sent with tool calls only; prose calls never carry it. Unset = not sent
+  (gpt-5-mini doesn't accept `none`).
+- **In use from 23.12.2026** (EU DataZoneStandard, Sweden Central): the
+  assistant and the routines on `gpt-6.1-terra`, week prep on `gpt-6-luna`
+  (about 10x cheaper per token).
 
 ## The shape
 

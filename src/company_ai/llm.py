@@ -54,14 +54,21 @@ def _message(response: requests.Response, label: str) -> dict:
 
 
 def _body(messages: list[dict], tools: list[dict] | None, max_tokens: int,
-          model: str | None) -> dict:
+          model: str | None, tools_reasoning_effort: str = "") -> dict:
     body = {"messages": messages, "max_completion_tokens": max_tokens}
     if model:
         body["model"] = model
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
+        # gpt-6 on Azure refuses function tools in chat/completions unless this
+        # is "none"; gpt-5-mini doesn't accept "none". So: only when configured.
+        if tools_reasoning_effort:
+            body["reasoning_effort"] = tools_reasoning_effort
     return body
+
+
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 
 @dataclass
@@ -73,6 +80,7 @@ class OpenAICompatClient:
     api_key: str
     model: str
     base_url: str = "https://api.openai.com/v1"
+    tools_reasoning_effort: str = ""
 
     def _url(self) -> str:
         return f"{self.base_url.rstrip('/')}/chat/completions"
@@ -91,7 +99,7 @@ class OpenAICompatClient:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              max_tokens: int = 1024) -> dict:
-        return self._send(_body(messages, tools, max_tokens, self.model))
+        return self._send(_body(messages, tools, max_tokens, self.model, self.tools_reasoning_effort))
 
 
 @dataclass
@@ -108,6 +116,7 @@ class AzureOpenAIClient:
     deployment: str
     api_version: str
     model: str = ""   # label only (the deployment selects the model)
+    tools_reasoning_effort: str = ""   # sent with tool calls only (see _body)
 
     @property
     def url(self) -> str:
@@ -131,7 +140,7 @@ class AzureOpenAIClient:
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              max_tokens: int = 1024) -> dict:
-        return self._send(_body(messages, tools, max_tokens, None))
+        return self._send(_body(messages, tools, max_tokens, None, self.tools_reasoning_effort))
 
 
 # Seam for the high-end swap: an Anthropic provider with the same
@@ -194,12 +203,16 @@ def make_client(config: Config, role: str = "assistant") -> LLMClient:
     why = _refusal(config, role)
     if why:
         raise LLMError(f"the {role}'s LLM is refused: {why}")
+    effort = config.llm_tools_reasoning_effort
+    if effort and effort not in REASONING_EFFORTS:
+        raise LLMError(f"COMPANY_AI_LLM_TOOLS_REASONING_EFFORT {effort!r}: one of {REASONING_EFFORTS}")
     provider = config.llm_provider.lower()
     if provider in _AZURE:
         return AzureOpenAIClient(
             api_key=config.llm_api_key,
             endpoint=config.llm_azure_endpoint,
             deployment=deployment_for(config, role),
+            tools_reasoning_effort=effort,
             api_version=config.llm_azure_api_version,
             model=config.llm_model,
         )
@@ -208,6 +221,7 @@ def make_client(config: Config, role: str = "assistant") -> LLMClient:
             api_key=config.llm_api_key,
             model=config.llm_model,
             base_url=config.llm_base_url or "https://api.openai.com/v1",
+            tools_reasoning_effort=effort,
         )
     raise LLMError(
         f"unknown LLM provider {config.llm_provider!r}; supported: azure, openai "
