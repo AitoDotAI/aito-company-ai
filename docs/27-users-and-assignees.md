@@ -11,7 +11,9 @@ shared CRM, focused views, no heavyweight permission system.
 `ai.example.com` is an Azure App Service gated by **Entra Easy Auth**
 (`aito-azure/scripts/deployment/setup-company-ai-auth.sh`). Login happens *in
 front of* the container; the platform passes the signed-in identity to the app
-as headers (`X-MS-CLIENT-PRINCIPAL-NAME` = the user's email). So:
+as headers (`X-MS-CLIENT-PRINCIPAL-NAME` = the user's email; the header name
+is configurable, `COMPANY_AI_IDENTITY_HEADER`, for a proxy other than Easy
+Auth). So:
 
 - **Adding a person = an identity decision, not app code.** Give the SDR a
   Microsoft account (or add her to the tenant / as a guest); Easy Auth lets her
@@ -48,7 +50,7 @@ out of scope (and wrong for a two-person team).
 ## Surfaces
 
 - **Who am I.** `GET /api/me` resolves the Easy Auth header → the `users` row
-  (falling back to the configured operator locally / when no header is present).
+  (no header: a guest, or the operator in local dev with `COMPANY_AI_DEV_OPERATOR=1`).
   The header shows the signed-in name + role.
 - **My work.** A view (and an assignee filter on the area views) that narrows
   contacts / todos / deals to the current user — "what's mine to do."
@@ -59,14 +61,19 @@ out of scope (and wrong for a two-person team).
 
 ## Identity resolution (the one subtle bit)
 
-`current_user(request)`:
-1. Read `X-MS-CLIENT-PRINCIPAL-NAME` (Easy Auth). Lowercase it.
-2. Match it to an active `users.email`. Found → that user (role and all).
-3. No header (local dev, or the API hit without the proxy) → the **operator**
-   (`COMPANY_AI_OPERATOR_EMAIL`, else the first operator in `users`). Easy Auth
-   already restricts *who* can reach the app, so an unmapped-but-authenticated
-   identity is trusted-but-unknown → treated as an SDR (least privilege) once
-   role enforcement lands, never silently made operator.
+`current_user(request)` → `api.request_identity(config, headers, resolve)`:
+1. Read the ONE configured identity header, `COMPANY_AI_IDENTITY_HEADER`
+   (default `X-MS-CLIENT-PRINCIPAL-NAME`, Easy Auth's; behind nginx +
+   oauth2-proxy, `X-Auth-Request-Email`). Lowercase it. Every other identity
+   header is ignored. The proxy must set this header on **every** path and
+   overwrite whatever a client sent (empty where unauthenticated).
+2. Match it to an active `users.email`. Found → that user (role and all). The
+   exact `COMPANY_AI_OPERATOR_EMAIL` → the operator (bootstrap). Any other
+   identity → a guest: never silently made operator.
+3. No identity → **nobody** (a guest), unless `COMPANY_AI_DEV_OPERATOR=1` and
+   Aito is local: then the operator, for local dev. (Changed 23.12.2026: it
+   used to be inferred from a localhost Aito URL alone, which would make every
+   header-less request the operator on a box whose Aito is local.)
 
 ## Phasing
 
