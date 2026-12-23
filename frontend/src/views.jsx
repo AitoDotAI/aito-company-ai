@@ -2936,8 +2936,11 @@ function EngagementWeeks() {
               </tr></thead>
               <tbody>
                 {weeks.map((w) => (
-                  <tr key={w.week}>
-                    <td>{w.week}</td>
+                  // the current week is partial until Sunday: marked, so a
+                  // one-day Monday doesn't read as a drop (docs/34)
+                  <tr key={w.week} className={w.complete === false ? "partial" : undefined}>
+                    <td>{w.week}{w.complete === false &&
+                      <span className="muted"> <span>{w.days} of 7 days</span></span>}</td>
                     <td className="num">{w.engagements}</td>
                     <td>{Object.entries(w.by_channel).map(([c, n]) => `${c} ${n}`).join(" · ")}</td>
                     <td className="num">{w.new_contacts_touched}</td>

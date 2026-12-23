@@ -234,4 +234,25 @@ describe("Engagements by week", () => {
     expect(screen.getByText("gone silent")).toBeTruthy();
     expect(screen.queryByText("none")).toBeNull();              // "no blocker" is not a blocker
   });
+
+  it("marks the current, partial week so a one-day week does not read as a drop", async () => {
+    api.engagements.mockResolvedValue({
+      in_window: 6, with_engagement_details: 6, open_deals_by_blocker: {},
+      weeks: [
+        { week: "2026-W40", days: 7, complete: true, engagements: 5, by_channel: {}, inbound: 0,
+          new_contacts_touched: 0, calls: 0, calls_answered_by_person: null, calls_with_answered_by: 0,
+          emails_out: 0, email_replies_in: 0, meetings_booked: 0, meetings_held: 0,
+          meetings_per_10_first_touches: null },
+        { week: "2026-W41", days: 1, complete: false, engagements: 1, by_channel: {}, inbound: 0,
+          new_contacts_touched: 0, calls: 0, calls_answered_by_person: null, calls_with_answered_by: 0,
+          emails_out: 0, email_replies_in: 0, meetings_booked: 0, meetings_held: 0,
+          meetings_per_10_first_touches: null },
+      ],
+    });
+    render(VIEWS.salesanalytics.render());
+    const partial = await screen.findByText("2026-W41");
+    expect(partial.closest("tr").className).toContain("partial");
+    expect(screen.getByText("1 of 7 days")).toBeTruthy();
+    expect(screen.getByText("2026-W40").closest("tr").className).not.toContain("partial");
+  });
 });

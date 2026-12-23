@@ -233,7 +233,8 @@ def parse_email(row: dict, stored: bool = False) -> dict:
     labels = [c for c in (*EMAIL_LABELS_BOOL, *EMAIL_LABELS_INT, *EMAIL_LABELS_DECIMAL) if given[c]]
     if labels:
         _require(row.get("direction") == "out" or (stored and not row.get("direction")),
-                 f"{', '.join(labels)} set on an inbound mail (only on the outbound one)", row)
+                 f"{', '.join(labels)} set on a mail with direction {row.get('direction') or ''!r} "
+                 "(only on direction=out)", row)
     if out["replied"] is not None:
         answered = row.get("outcome") in ("reply", "meeting_booked")
         _require(out["replied"] == answered,
