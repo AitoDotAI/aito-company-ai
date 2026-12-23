@@ -86,3 +86,40 @@ def test_a_synthetic_prompt_reaches_the_eu_luna_deployment(t: bt.TestCaseRun) ->
     t.h1("gpt-6-luna answers a synthetic prompt")
     t.tln(f"  deployment {client.deployment}: {text.strip().lower()[:20]!r}")
     assert text.strip()
+
+
+def test_tool_calls_send_the_configured_reasoning_effort(t: bt.TestCaseRun) -> None:
+    """gpt-6 on Azure (probed 23.12.2026): chat/completions refuses function
+    tools unless reasoning_effort is "none" (unset or "low" → 400; "minimal" is
+    not accepted), while plain prose works either way. So a tool call sends
+    COMPANY_AI_LLM_TOOLS_REASONING_EFFORT when it is set, and nothing when it
+    isn't (gpt-5-mini doesn't accept "none"). Prose calls never send it."""
+    tools = [{"type": "function", "function": {"name": "ping", "description": "ping",
+              "parameters": {"type": "object", "properties": {}}}}]
+    t.h1("The request body")
+    for effort in ("", "none"):
+        with_tools = llm._body([{"role": "user", "content": "x"}], tools, 100, None, effort)
+        prose = llm._body([{"role": "user", "content": "x"}], None, 100, None, effort)
+        t.tln(f"  setting {effort or 'unset':5}: tools -> {with_tools.get('reasoning_effort')!r}, "
+              f"prose -> {prose.get('reasoning_effort')!r}")
+        assert with_tools.get("reasoning_effort") == (effort or None)
+        assert "reasoning_effort" not in prose
+    try:
+        llm.make_client(_azure(llm_data_zone="eu", llm_azure_deployment="x",
+                               llm_tools_reasoning_effort="lots"), "assistant")
+        raise AssertionError("an unknown reasoning effort was accepted")
+    except llm.LLMError as e:
+        t.tln(f"  an unknown value: {e}")
+
+    cfg = Config.from_env()
+    if not (cfg.llm_azure_endpoint and cfg.llm_api_key):
+        t.tln("SKIPPED live: no Azure OpenAI configured in this env")
+        return
+    t.h1("Live, a synthetic tool call: the EU deployments with the setting")
+    for role, deployment in (("assistant", "gpt-6.1-terra"), ("composer", "gpt-6-luna")):
+        live = replace(cfg, llm_provider="azure", llm_data_zone="eu", llm_tools_reasoning_effort="none",
+                       llm_deployment_assistant="gpt-6.1-terra", llm_deployment_composer="gpt-6-luna")
+        msg = llm.make_client(live, role).chat([{"role": "user", "content": "Call the ping tool."}],
+                                               tools=tools, max_tokens=300)
+        t.tln(f"  {role} ({deployment}): tool_calls={bool(msg.get('tool_calls'))}")
+        assert msg.get("tool_calls")
