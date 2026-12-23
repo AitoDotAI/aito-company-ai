@@ -50,9 +50,22 @@ exception only because it is fenced hard:
 - **No silent failure (rule 3).** A tool error — bad argument, unknown tool
   the model hallucinated — is fed back to the model as the tool result and
   recorded in the trace, never swallowed or hidden.
-- **Swappable model.** Same provider as the composer (`llm.py`,
-  `Config.llm_*`); gpt-5-mini for testing, a high-end model later, by env
-  alone. No key → loud failure, never an empty answer.
+- **Swappable model, per role.** Same provider as the composer (`llm.py`,
+  `Config.llm_*`), by env alone. Each role names its Azure deployment:
+  `COMPANY_AI_LLM_DEPLOYMENT_ASSISTANT` (the assistant and the routines
+  runner) and `COMPANY_AI_LLM_DEPLOYMENT_COMPOSER` (week prep), each falling
+  back to `COMPANY_AI_LLM_AZURE_DEPLOYMENT`. There is no code default. No key →
+  loud failure, never an empty answer.
+- **A declared data zone (23.12.2026).** The assistant's tools and the
+  composer's inputs carry CRM content, and Antti's rule is personal and
+  customer data to Azure in the EU only. The data plane can't tell a
+  DataZoneStandard deployment from a GlobalStandard one (both list as
+  `scale_type: standard`), so the deployment declares it:
+  `COMPANY_AI_LLM_DATA_ZONE=eu` (Azure only) or `=any` (an explicit opt-out,
+  for a deployer with no residency rule). Unset → every LLM call is refused.
+  At startup the app logs each role's provider, host, deployment and zone
+  (`[llm] …`, `llm.describe`). The SKU itself is set when aito-azure provisions
+  the deployment. Book: `book/test_llm_roles.py`.
 
 ## The shape
 

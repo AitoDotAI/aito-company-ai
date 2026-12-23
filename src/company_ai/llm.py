@@ -139,14 +139,67 @@ class AzureOpenAIClient:
 # COMPANY_AI_LLM_PROVIDER=anthropic; nothing else changes.
 
 
-def make_client(config: Config) -> LLMClient:
-    """Build the composer's LLM from config. Unknown provider raises."""
+ROLES = ("assistant", "composer")
+DATA_ZONES = ("eu", "any")
+_AZURE = ("azure", "azure-openai")
+
+
+def deployment_for(config: Config, role: str) -> str:
+    """The Azure deployment a role uses: its own, else the shared one. No default."""
+    if role not in ROLES:
+        raise LLMError(f"unknown LLM role {role!r}; have {ROLES}")
+    own = {"assistant": config.llm_deployment_assistant,
+           "composer": config.llm_deployment_composer}[role]
+    return own or config.llm_azure_deployment
+
+
+def _refusal(config: Config, role: str) -> str | None:
+    """Why this role may not call its LLM, or None. CRM content reaches the LLM
+    (the assistant's tools, the composer's inputs), so the zone is declared and
+    checked before any call (Antti, 23.12.2026: personal data to Azure EU only)."""
+    zone, provider = config.llm_data_zone, config.llm_provider.lower()
+    if zone not in DATA_ZONES:
+        return (f"COMPANY_AI_LLM_DATA_ZONE is {zone or 'unset'}: declare 'eu' for an Azure "
+                "DataZoneStandard EU deployment, or 'any' to opt out explicitly")
+    if zone == "eu" and provider not in _AZURE:
+        return f"data zone 'eu' needs the Azure provider, not {config.llm_provider!r}"
+    if zone == "eu" and not deployment_for(config, role):
+        return (f"no Azure deployment for the {role}: set COMPANY_AI_LLM_DEPLOYMENT_"
+                f"{role.upper()} or COMPANY_AI_LLM_AZURE_DEPLOYMENT")
+    return None
+
+
+def describe(config: Config) -> list[str]:
+    """One line per role: what the app would call, or why it refuses. Logged at
+    startup, so the deployment in use is on record."""
+    from urllib.parse import urlparse
+    lines = []
+    for role in ROLES:
+        why = _refusal(config, role)
+        if config.llm_provider.lower() in _AZURE:
+            target = (f"azure {urlparse(config.llm_azure_endpoint).hostname or '?'} "
+                      f"deployment {deployment_for(config, role) or '?'}")
+        else:
+            target = f"{config.llm_provider} model {config.llm_model}"
+        lines.append(f"{role}: {target}, data zone {config.llm_data_zone or 'unset'}"
+                     + (f" — REFUSED: {why}" if why else ""))
+    return lines
+
+
+def make_client(config: Config, role: str = "assistant") -> LLMClient:
+    """Build `role`'s LLM from config. Refused (LLMError) outside a declared
+    data zone, for an unknown role or provider, or with no deployment."""
+    if role not in ROLES:
+        raise LLMError(f"unknown LLM role {role!r}; have {ROLES}")
+    why = _refusal(config, role)
+    if why:
+        raise LLMError(f"the {role}'s LLM is refused: {why}")
     provider = config.llm_provider.lower()
-    if provider in ("azure", "azure-openai"):
+    if provider in _AZURE:
         return AzureOpenAIClient(
             api_key=config.llm_api_key,
             endpoint=config.llm_azure_endpoint,
-            deployment=config.llm_azure_deployment,
+            deployment=deployment_for(config, role),
             api_version=config.llm_azure_api_version,
             model=config.llm_model,
         )

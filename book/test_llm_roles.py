@@ -25,9 +25,9 @@ AZ = "https://swedencentral.api.cognitive.microsoft.com"
 
 
 def _azure(**kw) -> Config:
-    return replace(Config.from_env(), llm_provider="azure", llm_azure_endpoint=AZ,
-                   llm_azure_deployment="", llm_deployment_assistant="",
-                   llm_deployment_composer="", llm_data_zone="", **kw)
+    base = {"llm_provider": "azure", "llm_azure_endpoint": AZ, "llm_azure_deployment": "",
+            "llm_deployment_assistant": "", "llm_deployment_composer": "", "llm_data_zone": ""}
+    return replace(Config.from_env(), **{**base, **kw})
 
 
 def _refused(t: bt.TestCaseRun, label: str, cfg: Config, role: str) -> None:

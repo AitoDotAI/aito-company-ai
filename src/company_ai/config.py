@@ -183,6 +183,16 @@ class Config:
     # (every non-GET /api/* is refused), no write side effects on reads, and the
     # internal host is refused at startup. See docs/33-public-demo.md.
     public_demo: bool = False
+    # The LLM per role (docs/16, Antti 23.12.2026): an Azure deployment for the
+    # assistant (and the routines runner, which uses its loop) and one for the
+    # week-prep composer; each falls back to COMPANY_AI_LLM_AZURE_DEPLOYMENT.
+    llm_deployment_assistant: str = ""
+    llm_deployment_composer: str = ""
+    # COMPANY_AI_LLM_DATA_ZONE: where the deployment processes data, declared,
+    # since the data plane can't tell DataZoneStandard from GlobalStandard. "eu"
+    # (Azure only) or "any" (an explicit opt-out). Unset → every LLM call is
+    # refused: CRM content never goes out by default.
+    llm_data_zone: str = ""
     # COMPANY_AI_OAUTH_STATE: a file the remote-MCP OAuth server keeps its
     # registered clients and (hashed) tokens in, so a restart or deploy does not
     # log the claude.ai / Claude Desktop connector out. Empty = in memory, as
@@ -321,6 +331,9 @@ class Config:
             # switches embeddings on by itself; a model or deployment still has
             # to be named explicitly (see embed_enabled).
             public_demo=_env_first("COMPANY_AI_PUBLIC_DEMO").strip().lower() in ("1", "true", "yes"),
+            llm_deployment_assistant=_env_first("COMPANY_AI_LLM_DEPLOYMENT_ASSISTANT").strip(),
+            llm_deployment_composer=_env_first("COMPANY_AI_LLM_DEPLOYMENT_COMPOSER").strip(),
+            llm_data_zone=_env_first("COMPANY_AI_LLM_DATA_ZONE").strip().lower(),
             embed_api_key=_env_first("COMPANY_AI_EMBED_API_KEY", "COMPANY_AI_LLM_API_KEY",
                                      "REACT_APP_OPENAI_MODEL_API_KEY", "OPENAI_API_KEY",
                                      "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_KEY"),

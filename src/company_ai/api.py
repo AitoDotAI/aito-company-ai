@@ -71,6 +71,12 @@ def create_app(config: Config | None = None) -> FastAPI:
         from .config import assert_public_demo_target
         assert_public_demo_target(config.instance_url)
 
+    # the LLM in use per role, or why it is refused: on record at every start
+    # (docs/16; Antti 23.12.2026, personal data to Azure EU only)
+    from . import llm as llm_mod
+    for line in llm_mod.describe(config):
+        print(f"[llm] {line}", file=sys.stderr, flush=True)
+
     # Remote MCP (docs/26): mounted at /mcp for cloud Claude, but only when the
     # env master token is configured — otherwise it isn't mounted at all (fail
     # closed). Auth accepts that master token OR any active named token (docs/28,

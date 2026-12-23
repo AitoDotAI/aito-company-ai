@@ -123,7 +123,7 @@ def run(prompt_name: str, mode: str, *, client: AitoClient | None = None,
     as_of = as_of or clock.today()
     facts = gather(client, COMPOSERS[prompt_name], as_of)
     system, user = assemble(prompt_name, mode, facts)
-    llm = llm or make_client(config)
+    llm = llm or make_client(config, "composer")
     text = llm.complete(system, user, max_tokens=COMPOSE_TOKENS)
     saved = None
     if save:
