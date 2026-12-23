@@ -498,6 +498,8 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/api/engagements")
     def engagements_route(weeks: int = 8):
         from . import engagements
+        if weeks < 1:   # the caller's error, not the server's (engagements.weekly raises)
+            return JSONResponse({"error": "weeks must be ≥ 1"}, status_code=400)
         return _guarded(lambda: engagements.weekly(client(), as_of=clock.today(), weeks=weeks))
 
     @app.get("/api/sales-trend")
