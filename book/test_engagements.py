@@ -320,3 +320,31 @@ def test_the_current_week_says_it_is_partial_and_weeks_must_be_positive(t: bt.Te
             raise AssertionError(f"weeks={bad} was accepted")
         except ValueError as e:
             t.tln(f"  weeks={bad}: {e}")
+
+
+async def test_weeks_below_one_is_a_clear_client_error_at_the_edges(t: bt.TestCaseRun) -> None:
+    """CPO review of #115: refusing weeks < 1 must reach a client as its own
+    error, not a crash. /api/engagements answers 400 with the reason; the MCP
+    tool answers a readable tool error, no traceback."""
+    from fastapi.testclient import TestClient
+    from mcp.server.fastmcp.exceptions import ToolError
+    from company_ai.api import create_app
+    from company_ai.server import mcp
+    client = _client()
+    _seed(client)
+    api = TestClient(create_app())
+    t.h1("API")
+    for path in ("/api/engagements?weeks=0", "/api/engagements?weeks=-2"):
+        r = api.get(path)
+        t.tln(f"  GET {path} -> {r.status_code} {r.json()}")
+        assert r.status_code == 400 and r.json() == {"error": "weeks must be ≥ 1"}
+    ok = api.get("/api/engagements?weeks=1")
+    t.tln(f"  GET /api/engagements?weeks=1 -> {ok.status_code}")
+    assert ok.status_code == 200
+    t.h1("MCP")
+    try:
+        await mcp.call_tool("engagement_kpis", {"weeks": 0})
+        raise AssertionError("engagement_kpis(weeks=0) was accepted")
+    except ToolError as e:
+        t.tln(f"  engagement_kpis(weeks=0): {e}")
+        assert "weeks must be at least 1" in str(e) and "Traceback" not in str(e)
