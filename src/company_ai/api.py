@@ -65,6 +65,34 @@ def _guarded(fn):
         return JSONResponse({"error": str(exc)}, status_code=500)
 
 
+def request_identity(config: Config, headers, resolve) -> dict | None:
+    """Who a request is (docs/27): the user mapped from the email in the ONE
+    configured identity header (config.identity_header), via `resolve(email)`.
+    SECURITY: an identity not in the users table is never promoted. Only a
+    mapped user, or the exact configured operator email (bootstrap/recovery),
+    gets a role; anything else is a guest. A request with no identity is the
+    operator only with config.dev_operator AND a local Aito (local dev); it is
+    never inferred from the Aito URL alone. Every other identity header is
+    ignored, so a client can't pick which one the app trusts."""
+    from .config import is_local_instance
+    wanted = config.identity_header.lower()
+    email = next((v for k, v in headers.items() if k.lower() == wanted), "") or ""
+    email = email.strip().lower()
+    op = (config.operator_email or "").strip().lower()
+    operator = {"user_id": None, "name": op or "operator", "email": op,
+                "role": "operator", "active": True}
+    if email:
+        user = resolve(email)
+        if user:
+            return user
+        if op and email == op:      # the configured operator, even pre-seeding
+            return operator
+        return None                 # authenticated but unmapped → guest
+    if op and config.dev_operator and is_local_instance(config.instance_url):
+        return resolve(op) or operator
+    return None
+
+
 def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config.from_env()
     if config.public_demo:
@@ -307,31 +335,12 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     # ---- Users & assignments (the small team, docs/27) ----
     def current_user(request: Request) -> dict | None:
-        # Entra Easy Auth authenticates in front of the app and passes the
-        # signed-in email as a header. SECURITY (docs/27): an authenticated
-        # identity that is NOT in the users table is never silently promoted —
-        # only a mapped user, or the exact configured operator email (for
-        # bootstrap/recovery), gets a role; anything else is a guest and
-        # role_guard then 403s every admin/destructive action. A header-less
-        # request assumes the operator ONLY on a local instance (dev) — in prod a
-        # header-less request is off-proxy/unauthenticated and gets no role.
+        # the proxy in front (Easy Auth today) authenticates and passes the
+        # signed-in email in config.identity_header; request_identity decides
+        # (docs/27), and role_guard 403s admin/destructive actions for a guest.
         from . import users as users_mod
-        from .config import is_local_instance
         c = client()
-        op = (config.operator_email or "").strip().lower()
-        email = (request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME") or "").strip().lower()
-        _operator = {"user_id": None, "name": op or "operator", "email": op,
-                     "role": "operator", "active": True}
-        if email:
-            user = users_mod.resolve(c, email)
-            if user:
-                return user
-            if op and email == op:      # the configured operator, even pre-seeding
-                return _operator
-            return None                 # authenticated but unmapped → guest
-        if op and is_local_instance(config.instance_url):
-            return users_mod.resolve(c, op) or _operator
-        return None
+        return request_identity(config, request.headers, lambda email: users_mod.resolve(c, email))
 
     @app.get("/api/me")
     def me_route(request: Request):

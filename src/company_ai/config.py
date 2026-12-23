@@ -197,6 +197,16 @@ class Config:
     # Azure refuses function tools in chat/completions unless it is "none";
     # gpt-5-mini doesn't accept "none". Unset = not sent.
     llm_tools_reasoning_effort: str = ""
+    # COMPANY_AI_IDENTITY_HEADER: the ONE request header the app takes the
+    # signed-in email from (docs/27). Easy Auth's by default; behind nginx +
+    # oauth2-proxy, X-Auth-Request-Email. The proxy must set it on every path and
+    # overwrite whatever a client sent; every other identity header is ignored.
+    identity_header: str = "X-MS-CLIENT-PRINCIPAL-NAME"
+    # COMPANY_AI_DEV_OPERATOR=1: a request with no identity is the operator, for
+    # local dev only, and only against a local Aito. Never inferred from a
+    # localhost Aito URL alone: on a box whose Aito is local, that would make
+    # every request that reaches the app without the header the operator.
+    dev_operator: bool = False
     # COMPANY_AI_OAUTH_STATE: a file the remote-MCP OAuth server keeps its
     # registered clients and (hashed) tokens in, so a restart or deploy does not
     # log the claude.ai / Claude Desktop connector out. Empty = in memory, as
@@ -339,6 +349,9 @@ class Config:
             llm_deployment_composer=_env_first("COMPANY_AI_LLM_DEPLOYMENT_COMPOSER").strip(),
             llm_data_zone=_env_first("COMPANY_AI_LLM_DATA_ZONE").strip().lower(),
             llm_tools_reasoning_effort=_env_first("COMPANY_AI_LLM_TOOLS_REASONING_EFFORT").strip().lower(),
+            identity_header=_env_first("COMPANY_AI_IDENTITY_HEADER",
+                                       default="X-MS-CLIENT-PRINCIPAL-NAME").strip(),
+            dev_operator=_env_first("COMPANY_AI_DEV_OPERATOR").strip().lower() in ("1", "true", "yes"),
             embed_api_key=_env_first("COMPANY_AI_EMBED_API_KEY", "COMPANY_AI_LLM_API_KEY",
                                      "REACT_APP_OPENAI_MODEL_API_KEY", "OPENAI_API_KEY",
                                      "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_KEY"),
