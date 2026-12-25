@@ -7,6 +7,7 @@ Timestamps are real, so the snapshot sorts by entity/action/summary and omits
 the exact time.
 """
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import booktest as bt
@@ -54,6 +55,34 @@ def test_changelog_records_creations_and_updates(t: bt.TestCaseRun) -> None:
     deal_changes = changelog.recent(client, entity="deal")["changes"]
     t.tln(f"deal actions: {sorted(c['action'] for c in deal_changes)}")
     assert all(c["entity"] == "deal" for c in deal_changes)
+
+
+def test_a_todos_status_history_can_be_read_from_the_log(t: bt.TestCaseRun) -> None:
+    """Time per status needs every change with its old and new value, and the
+    starting status (td-20261225184303076834)."""
+    client = _client()
+    for table, spec in (("changelog", schema.CHANGELOG), ("todos", schema.TODOS)):
+        client.delete_table(table)
+        client.create_table(table, spec)
+    a = log.add_todo(client, area="operations", title="Rotate the backup key", priority=2, status="prog")["todo_id"]
+    b = log.add_todo(client, area="operations", title="Order a new switch", priority=2)["todo_id"]
+    log.claim_todo(client, a, "agent-1")
+    log.update_todo(client, a, {"status": "blocked", "priority": 1})
+    log.update_todo(client, a, {"priority": 2})
+    log.update_todo(client, a, {"status": "blocked"})
+    log.complete_todo(client, a)
+    log.archive_todo(client, b)
+
+    rows = client.query({"from": "changelog", "limit": 50})["hits"]
+    for title, todo_id, order in (("worked and done", a, ["created", "claimed", "updated", "done"]),
+                                  ("archived", b, ["created", "archived"])):
+        t.h1(title)
+        mine = [(r["action"], json.loads(r.get("detail") or "{}")) for r in rows if r["entity_id"] == todo_id]
+        for action, detail in sorted(mine, key=lambda x: (order.index(x[0]), json.dumps(x[1], sort_keys=True))):
+            t.tln(f"  {action}: {json.dumps(detail, sort_keys=True)}")
+    details = [json.loads(r.get("detail") or "{}") for r in rows if r["entity_id"] == a]
+    moves = {(d.get("status_from"), d["status"]) for d in details if "status" in d}
+    assert moves == {(None, "prog"), ("prog", "blocked"), ("blocked", "blocked"), ("blocked", "done")}
 
 
 class _BoundedChangelogAito:

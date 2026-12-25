@@ -560,7 +560,7 @@ def complete_todo(
     row as read back after the write.
     """
     as_of = as_of or date.today()
-    _, todo = _write_todo(client, todo_id, lambda row: {"status": "done"})
+    before, todo = _write_todo(client, todo_id, lambda row: {"status": "done"})
 
     deal = None
     deal_change = any(v is not None for v in
@@ -569,7 +569,8 @@ def complete_todo(
         deal = log_deal_update(
             client, todo["linked_id"], stage=deal_stage, probability=deal_probability,
             blocker=deal_blocker, champion_present=champion_present, as_of=as_of)
-    changelog.record(client, "todo", todo_id, "done", f"done: {todo['title']}")
+    changelog.record(client, "todo", todo_id, "done", f"done: {todo['title']}",
+                     detail={"status": "done", "status_from": before["status"]})
     return {"todo": todo, "deal": deal}
 
 
@@ -579,8 +580,9 @@ def archive_todo(client: AitoClient, todo_id: str) -> dict:
     just drops the action from the open lenses, which already exclude terminal
     statuses. One row-addressed write (`_write_todo`). Unknown id raises
     (rule 3). Returns the todo as read back after the write."""
-    _, todo = _write_todo(client, todo_id, lambda row: {"status": "archived"})
-    changelog.record(client, "todo", todo_id, "archived", f"archived: {todo['title']}")
+    before, todo = _write_todo(client, todo_id, lambda row: {"status": "archived"})
+    changelog.record(client, "todo", todo_id, "archived", f"archived: {todo['title']}",
+                     detail={"status": "archived", "status_from": before["status"]})
     return {"todo": todo}
 
 
@@ -673,7 +675,8 @@ def add_todo(
         return {**earlier, "already_recorded": True}
     client.upload_batch("todos", [row])
     _after_insert("todo", row["todo_id"], lambda: changelog.record(
-        client, "todo", row["todo_id"], "created", f"todo: {title} ({area})"))
+        client, "todo", row["todo_id"], "created", f"todo: {title} ({area})",
+        detail={"status": status}))
     return row
 
 
@@ -773,11 +776,13 @@ def update_todo(client: AitoClient, todo_id: str, changes: dict,
                     raise AssertionError(f"open {row['area']} todo must not have a due_date")
         return fields
 
-    _, row = _write_todo(client, todo_id, build)
+    before, row = _write_todo(client, todo_id, build)
     edited = sorted(changes) + (["detail (appended)"] if append_detail else [])
     changelog.record(client, "todo", todo_id, "updated",
                      f"updated: {row['title']} ({', '.join(edited)})",
-                     detail={**changes, **({"append_detail": append_detail} if append_detail else {})})
+                     detail={**changes,
+                             **({"status_from": before["status"]} if "status" in changes else {}),
+                             **({"append_detail": append_detail} if append_detail else {})})
     return row
 
 
@@ -816,7 +821,8 @@ def claim_todo(client: AitoClient, todo_id: str, agent: str) -> dict:
     _write_todo(client, todo_id, build)       # version-checked: a conditional claim
     if already["mine"]:
         return {"todo_id": todo_id, "owner": agent, "claimed": True, "already_mine": True}
-    changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}")
+    changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}",
+                     detail={"by": agent})
     return {"todo_id": todo_id, "owner": agent, "claimed": True}
 
 
