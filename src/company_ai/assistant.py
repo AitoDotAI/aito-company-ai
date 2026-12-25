@@ -300,7 +300,7 @@ def run_turn(history: list[dict], *, client: AitoClient | None = None,
     in tests."""
     config = Config.from_env()
     client = client or AitoClient(config.instance_url, config.api_key)
-    llm = llm or make_client(config)
+    llm = llm or make_client(config, "assistant")
     if search == "__default__":
         search = make_search_client(config)
     if fetch == "__default__":

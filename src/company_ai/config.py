@@ -183,6 +183,20 @@ class Config:
     # (every non-GET /api/* is refused), no write side effects on reads, and the
     # internal host is refused at startup. See docs/33-public-demo.md.
     public_demo: bool = False
+    # The LLM per role (docs/16, Antti 23.12.2026): an Azure deployment for the
+    # assistant (and the routines runner, which uses its loop) and one for the
+    # week-prep composer; each falls back to COMPANY_AI_LLM_AZURE_DEPLOYMENT.
+    llm_deployment_assistant: str = ""
+    llm_deployment_composer: str = ""
+    # COMPANY_AI_LLM_DATA_ZONE: where the deployment processes data, declared,
+    # since the data plane can't tell DataZoneStandard from GlobalStandard. "eu"
+    # (Azure only) or "any" (an explicit opt-out). Unset → every LLM call is
+    # refused: CRM content never goes out by default.
+    llm_data_zone: str = ""
+    # COMPANY_AI_LLM_TOOLS_REASONING_EFFORT: sent with tool calls only. gpt-6 on
+    # Azure refuses function tools in chat/completions unless it is "none";
+    # gpt-5-mini doesn't accept "none". Unset = not sent.
+    llm_tools_reasoning_effort: str = ""
     # COMPANY_AI_IDENTITY_HEADER: the ONE request header the app takes the
     # signed-in email from (docs/27). Easy Auth's by default; behind nginx +
     # oauth2-proxy, X-Auth-Request-Email. The proxy must set it on every path and
@@ -331,6 +345,10 @@ class Config:
             # switches embeddings on by itself; a model or deployment still has
             # to be named explicitly (see embed_enabled).
             public_demo=_env_first("COMPANY_AI_PUBLIC_DEMO").strip().lower() in ("1", "true", "yes"),
+            llm_deployment_assistant=_env_first("COMPANY_AI_LLM_DEPLOYMENT_ASSISTANT").strip(),
+            llm_deployment_composer=_env_first("COMPANY_AI_LLM_DEPLOYMENT_COMPOSER").strip(),
+            llm_data_zone=_env_first("COMPANY_AI_LLM_DATA_ZONE").strip().lower(),
+            llm_tools_reasoning_effort=_env_first("COMPANY_AI_LLM_TOOLS_REASONING_EFFORT").strip().lower(),
             identity_header=_env_first("COMPANY_AI_IDENTITY_HEADER",
                                        default="X-MS-CLIENT-PRINCIPAL-NAME").strip(),
             dev_operator=_env_first("COMPANY_AI_DEV_OPERATOR").strip().lower() in ("1", "true", "yes"),

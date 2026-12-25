@@ -120,8 +120,9 @@ def test_llm_provider_seam(t: bt.TestCaseRun) -> None:
     # someone did, with no code change. The seam is what is under test, so give
     # it both inputs explicitly.
     from dataclasses import replace
-    as_openai = replace(config, llm_provider="openai", llm_azure_endpoint="")
-    as_azure = replace(config, llm_provider="azure",
+    # a data zone is declared, as every deployment must (test_llm_roles.py)
+    as_openai = replace(config, llm_provider="openai", llm_azure_endpoint="", llm_data_zone="any")
+    as_azure = replace(config, llm_provider="azure", llm_data_zone="eu",
                        llm_azure_endpoint="https://example.api.cognitive.microsoft.com",
                        llm_azure_deployment="gpt-5-mini")
     for cfg in (as_openai, as_azure):
@@ -140,7 +141,7 @@ def test_llm_provider_seam(t: bt.TestCaseRun) -> None:
         t.tln(str(e))
 
     t.h1("make_client routes the azure provider")
-    azure_cfg = replace(config, llm_provider="azure",
+    azure_cfg = replace(config, llm_provider="azure", llm_data_zone="eu",
                         llm_azure_endpoint="https://swedencentral.api.cognitive.microsoft.com",
                         llm_azure_deployment="gpt-5-mini",
                         llm_azure_api_version="2024-08-01-preview")
