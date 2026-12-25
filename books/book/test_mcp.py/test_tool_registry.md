@@ -328,7 +328,7 @@ Add a new opportunity to the pipeline (writes to the live Aito
 
 ## add_todo
 
-params: ['action_type', 'area', 'detail', 'due_date', 'linked_id', 'linked_type', 'owner', 'prep_status', 'priority', 'role', 'slot', 'stakeholder_id', 'status', 'title', 'window']
+params: ['action_type', 'area', 'cause', 'caused_by', 'detail', 'due_date', 'found_by', 'linked_id', 'linked_type', 'owner', 'prep_status', 'priority', 'role', 'slot', 'stakeholder_id', 'status', 'title', 'waiting_for', 'waiting_on', 'window']
 required: ['area', 'priority', 'title']
 Add an action to the todos table (live Aito). area: sales/marketing/
     operations/rnd/experiments (operations is the catch-all). priority
@@ -347,6 +347,12 @@ Add an action to the todos table (live Aito). area: sales/marketing/
     the brief that lets another agent pick the work up cold. Set it HERE — it
     used to be reachable only through update_todo, which cost two calls for
     every ticket and left briefs unwritten.
+
+    A PROBLEM ticket: set found_by (test/review/full_gate/our_cloud/customer) and
+    caused_by (the ticket id or repo#number whose change caused it, `original`
+    if it was always there, else `unknown`; never guess). Name the case in the
+    title: deletes waiting, an empty value, a list, a link, many segments, size.
+    waiting_for/waiting_on and cause: see update_todo.
 
     When an agent finishes, it sets status='review', not 'done' — a person
     closes the todo, so agent work does not self-certify.
@@ -406,8 +412,18 @@ params: ['append_detail', 'changes', 'return_detail', 'todo_id']
 required: ['todo_id']
 Edit an existing todo (live Aito). `changes` maps field→value for any of
     area, title, action_type, status, priority, due_date, window, linked_id,
-    linked_type, stakeholder_id, prep_status, detail, role, owner. Each is
-    validated; the calendar/pipeline due-date invariant is re-checked.
+    linked_type, stakeholder_id, prep_status, detail, role, owner, waiting_for,
+    waiting_on, found_by, caused_by, cause. Each is validated; the
+    calendar/pipeline due-date invariant is re-checked.
+
+    WHEN YOU HAVE TO WAIT, say for what, in one word: {"waiting_for": "antti"}.
+    Words: antti, other_lane, test_run (running now), machine (in a queue),
+    unknown; condition (+ waiting_on: a date or event) and other_ticket
+    (+ waiting_on: its id). For antti, waiting_on can hold your question: Antti
+    sees it in waiting_list. A status change clears it; "" clears it by hand.
+
+    A problem ticket's `cause`, when you close it: missed_case, side_effect,
+    not_tested_at_scale, fragile_test, config_or_deploy, dependency, unknown.
 
     `changes["detail"]` REPLACES the whole detail. To add a section without
     rewriting it, pass `append_detail` instead: it is appended after a blank
@@ -649,14 +665,24 @@ Claim a todo for yourself BEFORE working it, so two agents never pick the
     is then claimable again. Freeing ANOTHER agent's claim the same way is for
     a claim confirmed abandoned, not a busy one (see update_todo).
 
+## waiting_list
+
+params: ['area', 'reason']
+required: []
+What waits for `reason`, longest wait first, with each question asked of
+    Antti, plus how many open todos wait for each reason. Reasons: antti,
+    condition, other_ticket, other_lane, test_run, machine, unknown, and from
+    the system review and unpicked (ready, nobody on it).
+
 ## archive_todo
 
-params: ['todo_id']
+params: ['reason', 'todo_id']
 required: ['todo_id']
 Archive (abandon) a todo: a terminal state separate from done. Use it to
     drop an action you're no longer going to do — it disappears from the open
     lenses but, unlike complete_todo, advances nothing (no deal move, no
-    outcome). Returns the updated todo.
+    outcome). reason: overtaken (the plan changed), duplicate or dropped.
+    Returns the updated todo.
 
 ## recent_changes
 

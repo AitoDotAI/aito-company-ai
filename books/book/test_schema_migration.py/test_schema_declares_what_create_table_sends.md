@@ -11,7 +11,7 @@
   PUT /api/v2/schema/materials                 type=collection b50e95f7b3380ed1
   PUT /api/v2/schema/channels                  type=collection 19aeb362982a1845
   PUT /api/v2/schema/posts                     type=collection ad814a3d3441d2bb
-  PUT /api/v2/schema/todos                     type=collection 2bddd1f3fcc4d872
+  PUT /api/v2/schema/todos                     type=collection 1707b310a9c7c1c1
   PUT /api/v2/schema/deals                     type=collection 512ad1ac407dec58
   PUT /api/v2/schema/deal_events               type=collection 7e8726808ad32cf8
   PUT /api/v2/schema/experiments               type=collection 5928ca9f67b418b8
