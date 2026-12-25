@@ -12,6 +12,7 @@ import dataclasses
 import json
 import os
 import tempfile
+import time
 
 import booktest as bt
 from fastapi.testclient import TestClient
@@ -27,6 +28,14 @@ ADDRESSES = [
     ("Claude Code, loopback", ["http://localhost:54321/callback"], True),
     ("loopback by number", ["http://127.0.0.1:54321/callback"], True),
     ("loopback, another path", ["http://localhost:54321/other"], False),
+    ("loopback, trailing slash", ["http://127.0.0.1:1/callback/"], False),
+    ("loopback, trailing dot", ["http://localhost.:1/callback"], False),
+    ("loopback, IPv6", ["http://[::1]:1/callback"], False),
+    # the same address once normalised, so the same place
+    ("claude.ai, upper case", ["https://CLAUDE.AI/api/mcp/auth_callback"], True),
+    ("claude.ai, port 443", ["https://claude.ai:443/api/mcp/auth_callback"], True),
+    ("claude.ai, port 444", ["https://claude.ai:444/api/mcp/auth_callback"], False),
+    ("no address", [], False),
     ("another site", ["https://other.example/callback"], False),
     ("known and unknown together", [REDIRECT, "https://other.example/callback"], False),
     ("claude.ai, another path", ["https://claude.ai/other"], False),
@@ -71,7 +80,8 @@ async def test_an_old_registration_with_an_unknown_address_is_refused(t: bt.Test
     # what an earlier version would have left in the file: the client and its tokens
     old = OAuthProvider(lambda tok: False, state_path=path)
     old._clients["old"] = OAuthClientInformationFull(
-        client_id="old", redirect_uris=[elsewhere], token_endpoint_auth_method="none")
+        client_id="old", redirect_uris=[elsewhere], token_endpoint_auth_method="none",
+        client_id_issued_at=1_790_000_000)
     issued = old._issue("old", [])
     cfg = dataclasses.replace(_cfg(), oauth_state=path)
     t.h1("a client registered by an earlier version, with an address not on the list")
@@ -90,5 +100,14 @@ async def test_an_old_registration_with_an_unknown_address_is_refused(t: bt.Test
     with open(path, encoding="utf-8") as f:
         kept = "old" in [x["client_id"] for x in json.load(f)["clients"]]
     t.tln(f"its record is kept in the file, to look into: {kept}")
+
+    t.h1("what the start-up log lists")
+    lines = OAuthProvider(lambda tok: False, state_path=path).describe_clients()
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    for line in lines:
+        t.tln("  " + line.replace(today, "<today>"))
+    secrets_shown = [s for s in (issued.access_token, issued.refresh_token, good)
+                     if s in "".join(lines)]
+    assert not secrets_shown and len(lines) == 2 and "REFUSED" in lines[0]
     assert authz.status_code == 400 and "location" not in authz.headers
     assert refresh.status_code in (400, 401) and access == 401 and ok == 200 and kept

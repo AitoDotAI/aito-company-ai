@@ -273,11 +273,28 @@ class OAuthProvider:
             raise RuntimeError(
                 f"cannot read the OAuth state file {self._path} "
                 f"(COMPANY_AI_OAUTH_STATE): {type(e).__name__}: {e}") from e
-        for c in self._clients.values():
-            if not _known_client(c):   # refused by get_client; kept in the file to look into
-                log.warning("OAuth client registered %s is refused: unknown address %s",
-                            c.client_id_issued_at, [str(u) for u in c.redirect_uris or []])
+        for line in self.describe_clients():
+            print(f"[remote-mcp] {line}", flush=True)
         self._save()               # what expired while the process was down goes now
+
+    def describe_clients(self) -> list[str]:
+        """One line per registered client: accepted or refused, its addresses, when
+        it registered, its unexpired refresh tokens and when it last got one. No
+        ids and no tokens. A refused client stays in the file, to look into."""
+        def day(ts):
+            return time.strftime("%Y-%m-%d", time.gmtime(ts)) if ts else "unknown"
+
+        lines = []
+        for c in self._clients.values():
+            expiries = [t.expires_at for t in self._refresh.values() if t.client_id == c.client_id]
+            last = max(expiries) - _REFRESH_TTL if expiries else None
+            lines.append(
+                f"client {'accepted' if _known_client(c) else 'REFUSED'}: "
+                f"{', '.join(str(u) for u in c.redirect_uris or []) or 'no address'}; "
+                f"registered {day(c.client_id_issued_at)}; "
+                f"unexpired refresh tokens {sum(e >= self._now() for e in expiries)}; "
+                f"last token {day(last) if last else 'none on file'}")
+        return lines
 
     def _save(self):
         """Prune, then write the state atomically (temp file + rename), readable
