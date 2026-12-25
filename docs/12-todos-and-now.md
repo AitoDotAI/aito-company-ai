@@ -55,7 +55,11 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
   takes `role=`, `owner=` (the agent instance id `claim_todo` wrote) and
   `status=`, which filter in Aito; `detail=False` leaves the detail text
   out; `limit`/`offset` page the ordered list, and `total` counts every
-  match. The default output is unchanged.
+  match. The tool shows 50 titles at a time by default (Antti, 25.12.2026):
+  `more` in the answer says how to get the next page (`next_offset`).
+  `todo_read(todo_id)` returns one ticket with its detail; it goes by id because
+  a position in the list moves as others write. The dashboard, the assistant and the week-prep composer still
+  read whole lists.
 
 ```sh
 uv run company-ai load-todos --seed

@@ -883,7 +883,7 @@ def claim_todo(todo_id: str, agent: str) -> dict:
     that and move to the next candidate. Idempotent if you already own it.
 
     Eager-claim loop for a lane's shared queue (docs/12): list your lane with
-    todos_area / todos_now, filter to `role` == your lane with an empty `owner`,
+    todos_area(area, role=your lane, status='ready'), take one with an empty `owner`,
     claim the top one with this, and on a failure try the next — no polling, no
     coordinating. Claiming only sets the owner; it does not start or finish the
     work. When you finish, set status='review' (a human closes it with
@@ -1132,22 +1132,42 @@ def todos_now(top_n: int = 8) -> dict:
 
 @mcp.tool()
 def todos_area(area: str, role: str | None = None, owner: str | None = None,
-               status: str | None = None, detail: bool = True,
-               limit: int | None = None, offset: int = 0) -> dict:
+               status: str | None = None, detail: bool = False,
+               limit: int | None = 50, offset: int = 0) -> dict:
     """Todos for one area. Sales and marketing come back laid out by date
     (the calendar lens); operations and R&D come back ranked by priority
     (the pipeline lens). area: sales, marketing, operations, rnd, experiments.
 
-    A big lane is megabytes with every ticket's detail, so an agent's queue read
-    should narrow it: role= (the lane), owner= (the agent instance id claim_todo
-    wrote) and status= filter in Aito; detail=False leaves the detail text out
-    (fetch one ticket's detail by narrowing further); limit/offset page the
-    ordered list, and `total` counts every match."""
+    Shows 50 at a time WITHOUT the detail text: `total` counts every match,
+    `next_offset` is the offset of the next page (null on the last) and `more`
+    says how to get the rest. Narrow with role= (the lane), owner= (the agent
+    instance id claim_todo wrote) and status=. Read one ticket's detail with
+    todo_read(todo_id), never by its position: the order changes as others
+    write. detail=True adds the detail to every row shown; limit=None returns everything, which with detail is megabytes for a big lane."""
     from . import schema
     client = _client()
     lens = todos.calendar if area in schema.CALENDAR_AREAS else todos.pipeline
-    return lens(client, area, role=role, owner=owner, status=status, detail=detail,
-                limit=limit, offset=offset).derived
+    out = lens(client, area, role=role, owner=owner, status=status, detail=detail,
+               limit=limit, offset=offset).derived
+    end = offset + len(out["todos"])
+    out["next_offset"] = end if out["todos"] and end < out["total"] else None
+    shown = (f"Showing {offset + 1}-{end} of {out['total']}." if out["todos"]
+             else f"Nothing at offset {offset}; {out['total']} in all.")
+    out["more"] = " ".join(
+        [shown]
+        + ([f"Next page: the same call with offset={end}."] if out["next_offset"] else [])
+        + (["One ticket's detail: todo_read(todo_id)."] if not detail else []))
+    # first, so that a page can't be read as the whole list
+    head = ("total", "more", "next_offset")
+    return {k: out[k] for k in head} | {k: v for k, v in out.items() if k not in head}
+
+
+@mcp.tool()
+def todo_read(todo_id: str) -> dict:
+    """Read one todo by its id, with its full detail text, whatever its area or
+    status (closed ones too). An unknown id raises (rule 3)."""
+    row = logbook._todo(_client(), todo_id)
+    return {k: row.get(k) for k in todos.schema.TODOS["columns"] if k not in ("rev", "revs")}
 
 
 @mcp.tool()
