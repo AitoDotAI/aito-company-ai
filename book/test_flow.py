@@ -92,7 +92,7 @@ def test_an_empty_board_and_no_figures_per_agent(t: bt.TestCaseRun) -> None:
     d = flow.board(client, "rnd", now=NOW).derived
     for g in (d["operator"], *d["reasons"]):
         for x in g["tickets"]:
-            x.pop("asks")
+            x.pop("asks", None)      # the operator group is in both places
     t.tln(f"named anywhere else: {'core-a' in json.dumps(d) or 'core-b' in json.dumps(d)}")
     assert "core-a" not in json.dumps(d) and "core-b" not in json.dumps(d)
     try:

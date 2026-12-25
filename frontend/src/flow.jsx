@@ -7,7 +7,7 @@ import { Block, ErrorBox, Loading, useAsync } from "./primitives.jsx";
 const WORDS = {
   operator: "the operator", other_ticket: "another ticket", other_lane: "another lane",
   test_run: "a running test", machine: "a machine", condition: "a date or event",
-  unpicked: "nobody has picked it", prog: "in work",
+  unpicked: "not picked up", prog: "in work",
 };
 const word = (w) => WORDS[w] || w.replaceAll("_", " ");
 

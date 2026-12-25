@@ -1103,7 +1103,7 @@ svg.tt-edges path.hot { stroke:var(--ink); stroke-width:2.5; }
 .flow-from { font-size:12px; color:var(--ink-dim); }
 .flow-detail { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:12.5px; background:var(--tint);
   border-radius:8px; padding:10px 12px; margin:0 0 10px; max-height:320px; overflow-y:auto; }
-.flow-reason { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 44px 92px; gap:10px;
+.flow-reason { display:grid; grid-template-columns:minmax(104px,1.3fr) minmax(0,1fr) 40px 92px; gap:8px;
   align-items:center; padding:7px 2px; font-size:13.5px; }
 .flow-bar { height:8px; border-radius:4px; background:var(--tint); overflow:hidden; }
 .flow-bar span { display:block; height:100%; background:var(--purple); }
