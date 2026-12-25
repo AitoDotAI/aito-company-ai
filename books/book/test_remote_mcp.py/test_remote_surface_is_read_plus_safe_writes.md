@@ -1,6 +1,6 @@
 # the remote tool surface (read + safe writes)
 
-76 tools exposed over HTTP:
+77 tools exposed over HTTP:
   account_sheet
   add_channel
   add_contact
@@ -63,6 +63,7 @@
   supersede_fact
   tech_tree
   tick_routine
+  todo_read
   todos_area
   todos_now
   unanswered_accounts
