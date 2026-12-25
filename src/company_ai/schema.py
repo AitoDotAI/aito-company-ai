@@ -361,6 +361,14 @@ TODOS = {
         # own write landed and was then built upon (success) or never landed
         # (a lost race: rebuild), so a landed write is never applied twice.
         "revs": {"type": "String", "nullable": True},
+        # --- why it waits, what caused it, how it was closed (docs/12) ---
+        # words from the lists below, checked in code only (log._check_reasons)
+        "waiting_for": {"type": "String", "nullable": True},
+        "waiting_on": {"type": "String", "nullable": True},  # the date/event, the ticket id, the question
+        "found_by": {"type": "String", "nullable": True},    # set = this is a problem ticket
+        "caused_by": {"type": "String", "nullable": True},   # ticket id, repo#number, original, unknown
+        "cause": {"type": "String", "nullable": True},
+        "closed_as": {"type": "String", "nullable": True},
     },
 }
 
@@ -1191,6 +1199,16 @@ def handoff_problem(area: str, status: str, detail: str | None) -> str | None:
                 f"the most useful lines in this queue have been the ones admitting "
                 f"what was left unanswered.")
     return None
+# What a ticket waits for. The agent sets one word; the last two the system works
+# out when it reads (todos.waits_for), so they can't be set by hand.
+WAITING_FOR = ("antti", "condition", "other_ticket", "other_lane", "test_run", "machine", "unknown")
+WAITING_SYSTEM = ("review", "unpicked")
+WAITING_NEEDS_ON = {"condition": "a date or an event", "other_ticket": "a ticket id"}
+FOUND_BY = ("test", "review", "full_gate", "our_cloud", "customer")
+# Sorted by hand over 25 real problems of December 2026 before it was fixed.
+CAUSES = ("missed_case", "side_effect", "not_tested_at_scale", "fragile_test",
+          "config_or_deploy", "dependency", "unknown")
+ARCHIVED_AS = ("overtaken", "duplicate", "dropped")   # "done" is set by completing
 PREP_STATUS = {"prep_needed", "ready", "in_progress", "blocked", "n_a"}
 LINKED_TYPES = {"contact", "deal", "asset", "instance", "workstream"}
 # the kind of action, independent of area (what you physically do). "none" for

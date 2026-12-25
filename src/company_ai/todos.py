@@ -13,9 +13,10 @@ natural dogfood query, and it would *re-rank* the Now view. Until then the
 ranking is honest and rule-based. See docs/12-todos-and-now.md.
 """
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 
 from . import clock
 from . import schema
@@ -40,7 +41,8 @@ class Result:
 # of detail; td-20261225025811391391), so every read here pages, ordered by the
 # table's id so pages neither overlap nor skip, and halves the page on a 413.
 _PAGE = 500
-_ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id"}
+_ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id",
+          "changelog": "change_id"}
 
 
 def _fetch(client: AitoClient, result: Result, table: str, where: dict | None = None,
@@ -103,6 +105,59 @@ def _company_names(client: AitoClient, result: Result, todos: list[dict] | None 
 _OPEN = {"$and": [{"status": {"$not": s}} for s in sorted(schema.TERMINAL_STATUSES)]}
 
 
+def waits_for(todo: dict) -> str | None:
+    """What an open todo waits for: the agent's own word first, else `review`
+    or `unpicked` (ready, nobody on it) from the row itself. None = in work, or
+    not stated. A closed todo waits for nothing, whatever an older session left."""
+    if todo["status"] in schema.TERMINAL_STATUSES:
+        return None
+    if todo.get("waiting_for"):
+        return todo["waiting_for"]
+    if todo["status"] == "review":
+        return "review"
+    return "unpicked" if todo["status"] == "ready" and not todo.get("owner") else None
+
+
+def waiting(client: AitoClient, reason: str, area: str | None = None,
+            now: str | None = None) -> Result:
+    """The open todos that wait for `reason`, longest wait first, and how many
+    wait for each reason. The start of a wait is the change-log row that set the
+    reason; rewording `waiting_on` doesn't restart it. For `review`, `unpicked`
+    or a wait the log doesn't know, `hours` is null and the row comes last."""
+    if reason not in (*schema.WAITING_FOR, *schema.WAITING_SYSTEM):
+        raise ValueError(f"unknown reason {reason!r}; "
+                         f"have {', '.join((*schema.WAITING_FOR, *schema.WAITING_SYSTEM))}")
+    if area is not None and area not in schema.TODO_AREAS:
+        raise ValueError(f"unknown area {area!r}")
+    result = Result()
+    rows = _fetch(client, result, "todos", {"$and": [{"area": area}, _OPEN]} if area else _OPEN,
+                  select=["todo_id", "area", "title", "role", "status", "owner", "waiting_for", "waiting_on"])
+    counts: dict[str, int] = {}
+    for r in rows:
+        if waits_for(r):
+            counts[waits_for(r)] = counts.get(waits_for(r), 0) + 1
+    mine = [r for r in rows if waits_for(r) == reason]
+    since: dict[str, str] = {}
+    for start in range(0, len(mine) if reason in schema.WAITING_FOR else 0, 100):
+        ids = _any_of("entity_id", [r["todo_id"] for r in mine[start:start + 100]])
+        for c in _fetch(client, result, "changelog", {"$and": [{"entity": "todo"}, ids]},
+                        select=["at", "entity_id", "detail"]):
+            moved = json.loads(c.get("detail") or "{}")
+            if moved.get("waiting_for") == reason and "waiting_for_from" in moved:
+                since[c["entity_id"]] = max(since.get(c["entity_id"], ""), c["at"])
+    at = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+    todos = [{"todo_id": r["todo_id"], "area": r["area"], "role": r.get("role"), "title": r["title"],
+              "question" if reason == "antti" else "waiting_on":
+                  r.get("waiting_on") or ("no question written" if reason == "antti" else None),
+              "since": since.get(r["todo_id"]),
+              "hours": round((at - datetime.fromisoformat(since[r["todo_id"]])).total_seconds() / 3600, 1)
+              if r["todo_id"] in since else None} for r in mine]
+    todos.sort(key=lambda r: (r["since"] is None, r["since"] or "", r["todo_id"]))
+    result.derived = {"reason": reason, "total": len(todos), "counts": dict(sorted(counts.items())),
+                      "todos": todos}
+    return result
+
+
 def _days_until(due: str | None, as_of: date) -> int | None:
     if not due:
         return None
@@ -145,6 +200,9 @@ def _decorate(todo: dict, names: dict, as_of: date) -> dict:
         # operator can see who is on what without opening a row.
         "role": todo.get("role"),
         "owner": todo.get("owner"),
+        # why it isn't moving (docs/12): the agent's word, else the system's
+        "waiting_for": waits_for(todo),
+        "waiting_on": todo.get("waiting_on"),
     }
 
 

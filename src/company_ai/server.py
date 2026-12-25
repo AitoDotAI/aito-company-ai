@@ -437,6 +437,8 @@ def add_todo(
     linked_id: str | None = None, linked_type: str | None = None,
     stakeholder_id: str | None = None, detail: str | None = None,
     role: str | None = None, owner: str | None = None,
+    waiting_for: str | None = None, waiting_on: str | None = None,
+    found_by: str | None = None, caused_by: str | None = None, cause: str | None = None,
 ) -> dict:
     """Add an action to the todos table (live Aito). area: sales/marketing/
     operations/rnd/experiments (operations is the catch-all). priority
@@ -456,13 +458,21 @@ def add_todo(
     used to be reachable only through update_todo, which cost two calls for
     every ticket and left briefs unwritten.
 
+    A PROBLEM ticket: set found_by (test/review/full_gate/our_cloud/customer) and
+    caused_by (the ticket id or repo#number whose change caused it, `original`
+    if it was always there, else `unknown`; never guess). Name the case in the
+    title: deletes waiting, an empty value, a list, a link, many segments, size.
+    waiting_for/waiting_on and cause: see update_todo.
+
     When an agent finishes, it sets status='review', not 'done' — a person
     closes the todo, so agent work does not self-certify."""
     return logbook.add_todo(
         _client(), area=area, title=title, priority=priority, status=status,
         prep_status=prep_status, action_type=action_type, due_date=due_date,
         window=window, slot=slot, linked_id=linked_id, linked_type=linked_type,
-        stakeholder_id=stakeholder_id, detail=detail, role=role, owner=owner)
+        stakeholder_id=stakeholder_id, detail=detail, role=role, owner=owner,
+        waiting_for=waiting_for, waiting_on=waiting_on, found_by=found_by,
+        caused_by=caused_by, cause=cause)
 
 
 @mcp.tool()
@@ -529,8 +539,18 @@ def update_todo(todo_id: str, changes: dict | None = None,
                 return_detail: bool = False) -> dict:
     """Edit an existing todo (live Aito). `changes` maps field→value for any of
     area, title, action_type, status, priority, due_date, window, linked_id,
-    linked_type, stakeholder_id, prep_status, detail, role, owner. Each is
-    validated; the calendar/pipeline due-date invariant is re-checked.
+    linked_type, stakeholder_id, prep_status, detail, role, owner, waiting_for,
+    waiting_on, found_by, caused_by, cause. Each is validated; the
+    calendar/pipeline due-date invariant is re-checked.
+
+    WHEN YOU HAVE TO WAIT, say for what, in one word: {"waiting_for": "antti"}.
+    Words: antti, other_lane, test_run (running now), machine (in a queue),
+    unknown; condition (+ waiting_on: a date or event) and other_ticket
+    (+ waiting_on: its id). For antti, waiting_on can hold your question: Antti
+    sees it in waiting_list. A status change clears it; "" clears it by hand.
+
+    A problem ticket's `cause`, when you close it: missed_case, side_effect,
+    not_tested_at_scale, fragile_test, config_or_deploy, dependency, unknown.
 
     `changes["detail"]` REPLACES the whole detail. To add a section without
     rewriting it, pass `append_detail` instead: it is appended after a blank
@@ -896,12 +916,22 @@ def claim_todo(todo_id: str, agent: str) -> dict:
 
 
 @mcp.tool()
-def archive_todo(todo_id: str) -> dict:
+def waiting_list(reason: str = "antti", area: str | None = None) -> dict:
+    """What waits for `reason`, longest wait first, with each question asked of
+    Antti, plus how many open todos wait for each reason. Reasons: antti,
+    condition, other_ticket, other_lane, test_run, machine, unknown, and from
+    the system review and unpicked (ready, nobody on it)."""
+    return todos.waiting(_client(), reason, area=area).derived
+
+
+@mcp.tool()
+def archive_todo(todo_id: str, reason: str | None = None) -> dict:
     """Archive (abandon) a todo: a terminal state separate from done. Use it to
     drop an action you're no longer going to do — it disappears from the open
     lenses but, unlike complete_todo, advances nothing (no deal move, no
-    outcome). Returns the updated todo."""
-    return logbook.archive_todo(_client(), todo_id)
+    outcome). reason: overtaken (the plan changed), duplicate or dropped.
+    Returns the updated todo."""
+    return logbook.archive_todo(_client(), todo_id, reason)
 
 
 @mcp.tool()
