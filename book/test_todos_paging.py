@@ -149,6 +149,7 @@ def test_the_tool_shows_50_titles_unless_asked_for_more(t: bt.TestCaseRun) -> No
         t.tln(f"{len(first['todos'])} todos of {first['total']}, "
               f"with detail: {any('detail' in r for r in first['todos'])}")
         t.tln(f"more: {first['more']}")
+        t.tln(f"the answer starts with: {list(first)[:3]}")
 
         t.h1("following the line it gives reaches every row once, in order")
         ids, offset, calls = [], 0, 0
@@ -158,6 +159,29 @@ def test_the_tool_shows_50_titles_unless_asked_for_more(t: bt.TestCaseRun) -> No
             offset, calls = page["next_offset"], calls + 1
         t.tln(f"same as the whole list: {ids == whole}, calls: {calls}")
         t.tln(f"the last page says: {page['more']}")
+
+        t.h1("one ticket's detail, by id: still the right one after another is put ahead of it")
+        listed = server.todos_area("rnd", limit=4)["todos"][3]
+        client.update_entries("todos", {"todo_id": listed["todo_id"]}, {"detail": "the brief that was asked for"})
+        expected = client.query({"from": "todos", "where": {"todo_id": listed["todo_id"]}, "limit": 1})["hits"][0]
+        client.upload_batch("todos", [
+            {k: v for k, v in expected.items() if k in columns}
+            | {"todo_id": "td-put-ahead", "title": "Put ahead", "detail": "another brief", "priority": 0}])
+        moved = server.todos_area("rnd", limit=4)["todos"][3]["todo_id"] != listed["todo_id"]
+        read = server.todo_read(listed["todo_id"])
+        t.tln(f"its position now holds another ticket: {moved}")
+        t.tln(f"todo_read returns the one asked for: {read['todo_id'] == listed['todo_id']}, "
+              f"with its own detail: {bool(read['detail']) and read['detail'] == expected['detail']}")
+        assert moved and read["todo_id"] == listed["todo_id"] and read["detail"] == expected["detail"]
+        log.complete_todo(client, listed["todo_id"])
+        t.tln(f"a closed ticket can be read too: {server.todo_read(listed['todo_id'])['status']}")
+        try:
+            server.todo_read("td-none")
+            t.tln("unknown id: accepted (WRONG)")
+        except AssertionError as e:
+            t.tln(f"unknown id: refused: {e}")
+        client.delete_entries("todos", {"todo_id": "td-put-ahead"})
+        client.update_entries("todos", {"todo_id": listed["todo_id"]}, {"status": expected["status"]})
 
         t.h1("asking for more")
         one = server.todos_area("rnd", detail=True, limit=1, offset=3)

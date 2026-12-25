@@ -1141,9 +1141,9 @@ def todos_area(area: str, role: str | None = None, owner: str | None = None,
     Shows 50 at a time WITHOUT the detail text: `total` counts every match,
     `next_offset` is the offset of the next page (null on the last) and `more`
     says how to get the rest. Narrow with role= (the lane), owner= (the agent
-    instance id claim_todo wrote) and status=. detail=True adds the detail text:
-    read one ticket's with detail=True, limit=1 and its position as offset.
-    limit=None returns everything, which is megabytes for a big lane."""
+    instance id claim_todo wrote) and status=. Read one ticket's detail with
+    todo_read(todo_id), never by its position: the order changes as others
+    write. detail=True adds the detail to every row shown; limit=None returns everything, which with detail is megabytes for a big lane."""
     from . import schema
     client = _client()
     lens = todos.calendar if area in schema.CALENDAR_AREAS else todos.pipeline
@@ -1156,8 +1156,18 @@ def todos_area(area: str, role: str | None = None, owner: str | None = None,
     out["more"] = " ".join(
         [shown]
         + ([f"Next page: the same call with offset={end}."] if out["next_offset"] else [])
-        + (["Detail text: detail=True, narrowed or with a small limit."] if not detail else []))
-    return out
+        + (["One ticket's detail: todo_read(todo_id)."] if not detail else []))
+    # first, so that a page can't be read as the whole list
+    head = ("total", "more", "next_offset")
+    return {k: out[k] for k in head} | {k: v for k, v in out.items() if k not in head}
+
+
+@mcp.tool()
+def todo_read(todo_id: str) -> dict:
+    """Read one todo by its id, with its full detail text, whatever its area or
+    status (closed ones too). An unknown id raises (rule 3)."""
+    row = logbook._todo(_client(), todo_id)
+    return {k: row.get(k) for k in todos.schema.TODOS["columns"] if k not in ("rev", "revs")}
 
 
 @mcp.tool()
