@@ -42,8 +42,8 @@ ADDRESSES = [
     ("claude.ai with a query", [REDIRECT + "?next=x"], False),
     ("claude.ai over http", ["http://claude.ai/api/mcp/auth_callback"], False),
     ("claude.ai as a subdomain", ["https://claude.ai.other.example/api/mcp/auth_callback"], False),
-    ("claude.ai as a user name", ["https://claude.ai@other.example/api/mcp/auth_callback"], False),
-    ("localhost as a user name", ["http://localhost:1@other.example/callback"], False),
+    ("claude.ai as a user name", ["https://claude.ai@example.com/api/mcp/auth_callback"], False),
+    ("localhost as a user name", ["http://localhost:1@example.com/callback"], False),
     ("localhost as a subdomain", ["http://localhost.other.example/callback"], False),
     ("an app link", ["myapp://callback"], False),
 ]
