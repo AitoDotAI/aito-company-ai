@@ -891,7 +891,14 @@ def create_app(config: Config | None = None) -> FastAPI:
         def spa_fallback(path: str):
             if path.startswith("api/"):
                 return JSONResponse({"error": "not found"}, 404)
-            asset = WEB_DIST / path
+            # SECURITY: `path` is the client's, already percent-decoded: it can
+            # hold "..", start with "/" (which replaces WEB_DIST in the join) or
+            # name a link. Resolve first, then require it inside the build.
+            if "\0" in path:
+                return JSONResponse({"error": "not found"}, 404)
+            asset = (WEB_DIST / path).resolve()
+            if not asset.is_relative_to(WEB_DIST.resolve()):
+                return JSONResponse({"error": "not found"}, 404)
             return FileResponse(asset) if asset.is_file() else _index()
     else:
         @app.get("/")
