@@ -12,7 +12,9 @@ minting of codes and tokens.
 The security boundary is Microsoft, not this code. `/authorize` runs *behind*
 Azure Entra Easy Auth, so only someone who can sign into the tenant ever reaches
 `authorize()` to receive a code — reaching the handler *is* the authorization,
-which is why there is no consent screen and no per-user token binding. The other
+which is why there is no consent screen and no per-user token binding. That only
+holds while a code can go nowhere but to Claude or the user's own machine, so
+the return address is checked against a fixed list (`_known_address`). The other
 endpoints are server-to-server (Easy-Auth-excluded) and are protected by the
 OAuth machinery itself: the one-time code, PKCE, and the bearer token. The
 remote surface is the same read+safe-write set for any operator the tenant
@@ -45,6 +47,7 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     RefreshToken,
+    RegistrationError,
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -52,6 +55,25 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 _CODE_TTL = 300              # an authorization code is valid for 5 min (RFC: short)
 _TOKEN_TTL = 3600           # access-token lifetime; the refresh token renews it
 _REFRESH_TTL = 30 * 24 * 3600   # refresh token lifetime (30 days)
+
+# Where a code may be sent. Registration is open (claude.ai registers itself), so
+# this list decides who can receive one. Claude's hosted apps share one callback;
+# Claude Code listens on the user's own machine, on any port. Both as documented
+# at claude.com/docs/connectors/building/authentication ("Callback URLs").
+_CALLBACKS = {"https://claude.ai/api/mcp/auth_callback"}
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1"}
+
+
+def _known_address(uri) -> bool:
+    if str(uri) in _CALLBACKS:
+        return True
+    return (uri.scheme == "http" and uri.host in _LOOPBACK_HOSTS and uri.path == "/callback"
+            and not (uri.username or uri.password or uri.query or uri.fragment))
+
+
+def _known_client(client) -> bool:
+    """Every address the client registered is on the list, not just the one in use."""
+    return bool(client.redirect_uris) and all(map(_known_address, client.redirect_uris))
 
 
 def _new_token() -> str:
@@ -97,9 +119,16 @@ class OAuthProvider:
 
     # ---- dynamic client registration -------------------------------------
     async def get_client(self, client_id):
-        return self._clients.get(client_id)
+        # checked here too, not only at registration: the state file can hold
+        # clients from before the list. /authorize and /token both start here.
+        client = self._clients.get(client_id)
+        return client if client is not None and _known_client(client) else None
 
     async def register_client(self, client_info):
+        if not _known_client(client_info):
+            raise RegistrationError(
+                "invalid_redirect_uri",
+                "only Claude's callback address or a loopback /callback is accepted")
         self._clients[client_info.client_id] = client_info
         self._save()
 
@@ -164,6 +193,8 @@ class OAuthProvider:
                 # and had to sign in again.
                 self._save()       # prunes the expired entries
                 return None
+            if await self.get_client(at.client_id) is None:
+                return None        # its client is not (or no longer) accepted
             return at.model_copy(update={"token": token})
         # Not an OAuth token: accept the env-master / named bearer tokens so
         # Claude Code (docs/28) reaches the same surface through this one gate.
@@ -242,7 +273,28 @@ class OAuthProvider:
             raise RuntimeError(
                 f"cannot read the OAuth state file {self._path} "
                 f"(COMPANY_AI_OAUTH_STATE): {type(e).__name__}: {e}") from e
+        for line in self.describe_clients():
+            print(f"[remote-mcp] {line}", flush=True)
         self._save()               # what expired while the process was down goes now
+
+    def describe_clients(self) -> list[str]:
+        """One line per registered client: accepted or refused, its addresses, when
+        it registered, its unexpired refresh tokens and when it last got one. No
+        ids and no tokens. A refused client stays in the file, to look into."""
+        def day(ts):
+            return time.strftime("%Y-%m-%d", time.gmtime(ts)) if ts else "unknown"
+
+        lines = []
+        for c in self._clients.values():
+            expiries = [t.expires_at for t in self._refresh.values() if t.client_id == c.client_id]
+            last = max(expiries) - _REFRESH_TTL if expiries else None
+            lines.append(
+                f"client {'accepted' if _known_client(c) else 'REFUSED'}: "
+                f"{', '.join(str(u) for u in c.redirect_uris or []) or 'no address'}; "
+                f"registered {day(c.client_id_issued_at)}; "
+                f"unexpired refresh tokens {sum(e >= self._now() for e in expiries)}; "
+                f"last token {day(last) if last else 'none on file'}")
+        return lines
 
     def _save(self):
         """Prune, then write the state atomically (temp file + rename), readable

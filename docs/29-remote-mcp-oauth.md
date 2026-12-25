@@ -38,6 +38,13 @@ Easy-Auth-**excluded** (server-to-server or public metadata, no browser session)
 | `/.well-known/oauth-protected-resource/mcp` | excluded | public discovery metadata |
 | `/mcp` | excluded | gated by the OAuth/bearer token, verified in-app |
 
+**Return addresses.** A client registers with Claude's callback
+(`https://claude.ai/api/mcp/auth_callback`) or Claude Code's loopback
+(`http://localhost` or `http://127.0.0.1`, any port, `/callback`). Other
+addresses are not accepted, also for clients already in the state file. The
+start-up log lists each client with its address and dates. Another MCP client
+needs its address added in `mcpoauth.py`.
+
 ## The flow (what claude.ai walks through)
 
 1. `POST /mcp` → `401` with a `WWW-Authenticate` header pointing at the
