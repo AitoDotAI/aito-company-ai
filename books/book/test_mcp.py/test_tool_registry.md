@@ -639,7 +639,7 @@ Claim a todo for yourself BEFORE working it, so two agents never pick the
     that and move to the next candidate. Idempotent if you already own it.
 
     Eager-claim loop for a lane's shared queue (docs/12): list your lane with
-    todos_area / todos_now, filter to `role` == your lane with an empty `owner`,
+    todos_area(area, role=your lane, status='ready'), take one with an empty `owner`,
     claim the top one with this, and on a failure try the next — no polling, no
     coordinating. Claiming only sets the owner; it does not start or finish the
     work. When you finish, set status='review' (a human closes it with
@@ -834,11 +834,12 @@ Todos for one area. Sales and marketing come back laid out by date
     (the calendar lens); operations and R&D come back ranked by priority
     (the pipeline lens). area: sales, marketing, operations, rnd, experiments.
 
-    A big lane is megabytes with every ticket's detail, so an agent's queue read
-    should narrow it: role= (the lane), owner= (the agent instance id claim_todo
-    wrote) and status= filter in Aito; detail=False leaves the detail text out
-    (fetch one ticket's detail by narrowing further); limit/offset page the
-    ordered list, and `total` counts every match.
+    Shows 50 at a time WITHOUT the detail text: `total` counts every match,
+    `next_offset` is the offset of the next page (null on the last) and `more`
+    says how to get the rest. Narrow with role= (the lane), owner= (the agent
+    instance id claim_todo wrote) and status=. detail=True adds the detail text:
+    read one ticket's with detail=True, limit=1 and its position as offset.
+    limit=None returns everything, which is megabytes for a big lane.
 
 ## score_post
 
