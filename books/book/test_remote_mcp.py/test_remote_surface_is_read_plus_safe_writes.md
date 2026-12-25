@@ -63,6 +63,7 @@
   supersede_fact
   tech_tree
   tick_routine
+  todo_read
   todos_area
   todos_now
   unanswered_accounts
