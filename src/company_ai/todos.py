@@ -20,7 +20,7 @@ from datetime import date
 from . import clock
 from . import schema
 from . import aitowhy, history
-from .aito import AitoClient
+from .aito import AitoClient, AitoError
 
 # the open worklist excludes terminal todos: done (completed) and archived
 # (abandoned). Both drop out of every lens; archived also advances nothing.
@@ -35,14 +35,40 @@ class Result:
     derived: dict | None = None
 
 
+# Aito refuses a _query answer over 10 MB (413 response_too_large). The open rnd
+# lane on internal passed it in one read on 25.12.2026 (about 2190 rows, 8.8 MB
+# of detail; td-20261225025811391391), so every read here pages, ordered by the
+# table's id so pages neither overlap nor skip, and halves the page on a 413.
+_PAGE = 500
+_ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id"}
+
+
 def _fetch(client: AitoClient, result: Result, table: str, where: dict | None = None,
            select: list[str] | None = None) -> list[dict]:
-    request = {"from": table, "where": where or {}, "limit": 10000}
-    if select:
-        request["select"] = select
-    response = client.query(request)
-    result.calls.append(("_query", request, response))
-    return response["hits"]
+    """Every row matching `where`, in pages. Known limit: offset paging can skip
+    or repeat a row if rows are inserted or deleted mid-listing, which is fine
+    for a board view."""
+    rows: list[dict] = []
+    page = _PAGE
+    while True:
+        request = {"from": table, "where": where or {}, "orderBy": _ORDER[table], "limit": page}
+        if rows:
+            request["offset"] = len(rows)
+        if select:
+            request["select"] = select
+        try:
+            response = client.query(request)
+        except AitoError as e:
+            # TODO: match a status or code field once AitoError carries one;
+            # today it is only the message text
+            if "response_too_large" in str(e) and page > 1:
+                page //= 2
+                continue
+            raise
+        result.calls.append(("_query", request, response))
+        rows += response["hits"]
+        if not response["hits"] or len(rows) >= response["total"]:
+            return rows
 
 
 def _any_of(field: str, values) -> dict | None:
@@ -240,32 +266,61 @@ def now(client: AitoClient, as_of: date | None = None, top_n: int = 8,
     return result
 
 
-def pipeline(client: AitoClient, area: str, as_of: date | None = None) -> Result:
-    """One area, in the operator's drag order when set, else by priority.
-    sort_order (set by reorder) leads; priority stays the importance tag."""
+def _area_rows(client: AitoClient, result: Result, area: str, role: str | None,
+               owner: str | None, status: str | None, detail: bool) -> list[dict]:
+    """One area's open rows. The filters go into Aito's where, so only the
+    matching rows are read; detail=False leaves the detail text out of the read."""
     assert area in schema.TODO_AREAS, f"unknown area {area!r}"
+    if status is not None and status not in schema.TODO_STATUS:
+        raise ValueError(f"unknown status {status!r}; have {sorted(schema.TODO_STATUS)}")
+    where = [{"area": area}, _OPEN]
+    where += [{k: v} for k, v in (("role", role), ("owner", owner), ("status", status))
+              if v is not None]
+    select = None if detail else [c for c in schema.TODOS["columns"] if c != "detail"]
+    return [t for t in _fetch(client, result, "todos", {"$and": where}, select=select)
+            if t["status"] not in OPEN_STATUSES_EXCLUDED]
+
+
+def _finish(result: Result, lens: str, area: str, todos: list[dict], detail: bool,
+            limit: int | None, offset: int) -> Result:
+    if not detail:
+        for t in todos:
+            del t["detail"]
+    if limit is not None and limit < 0 or offset < 0:
+        raise ValueError(f"limit and offset must be >= 0 (got {limit}, {offset})")
+    shown = todos[offset:] if limit is None else todos[offset:offset + limit]
+    result.derived = {"lens": lens, "area": area, "todos": shown, "total": len(todos)}
+    return result
+
+
+def pipeline(client: AitoClient, area: str, as_of: date | None = None, *,
+             role: str | None = None, owner: str | None = None, status: str | None = None,
+             detail: bool = True, limit: int | None = None, offset: int = 0) -> Result:
+    """One area, in the operator's drag order when set, else by priority.
+    sort_order (set by reorder) leads; priority stays the importance tag.
+    role/owner/status filter in Aito; detail=False drops the detail text;
+    limit/offset slice the ordered list, and `total` counts every match."""
     as_of = as_of or clock.today()
     result = Result()
-    rows = [t for t in _fetch(client, result, "todos", {"$and": [{"area": area}, _OPEN]})
-            if t["status"] not in OPEN_STATUSES_EXCLUDED]
+    rows = _area_rows(client, result, area, role, owner, status, detail)
     names = _company_names(client, result, rows)
     todos = [_decorate(t, names, as_of) for t in rows]
     # null sort_order sorts last → an un-dragged list is exactly priority order
     todos.sort(key=lambda t: (t["sort_order"] if t["sort_order"] is not None else 10**9,
                               t["priority"], t["todo_id"]))
-    result.derived = {"lens": "pipeline", "area": area, "todos": todos}
-    return result
+    return _finish(result, "pipeline", area, todos, detail, limit, offset)
 
 
-def calendar(client: AitoClient, area: str, as_of: date | None = None) -> Result:
-    """One area, laid out by due_date (the time-driven lens)."""
-    assert area in schema.TODO_AREAS, f"unknown area {area!r}"
+def calendar(client: AitoClient, area: str, as_of: date | None = None, *,
+             role: str | None = None, owner: str | None = None, status: str | None = None,
+             detail: bool = True, limit: int | None = None, offset: int = 0) -> Result:
+    """One area, laid out by due_date (the time-driven lens). The filters and
+    paging work as in pipeline()."""
     as_of = as_of or clock.today()
     result = Result()
-    rows = [t for t in _fetch(client, result, "todos", {"$and": [{"area": area}, _OPEN]})
-            if t["status"] not in OPEN_STATUSES_EXCLUDED and t.get("due_date")]
+    rows = [t for t in _area_rows(client, result, area, role, owner, status, detail)
+            if t.get("due_date")]
     names = _company_names(client, result, rows)
     todos = [_decorate(t, names, as_of) for t in rows]
     todos.sort(key=lambda t: (t["due_date"], t["priority"], t["todo_id"]))
-    result.derived = {"lens": "calendar", "area": area, "todos": todos}
-    return result
+    return _finish(result, "calendar", area, todos, detail, limit, offset)

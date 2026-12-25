@@ -70,24 +70,57 @@ def _assigned_ids(client: AitoClient, user_id: str) -> dict:
     return out
 
 
+_FIELDS = {"contacts": ["name", "company", "segment", "tier"],
+           "todos": ["title", "area", "status", "priority", "due_date"],
+           "deals": ["company", "stage", "value_eur", "probability"]}
+_TERMINAL = ("done", "archived")
+
+
+def _rows(client: AitoClient, entity: str, where: dict, fields: list[str]) -> list[dict]:
+    """The rows matching `where`, projected to `fields`, in pages of 500 (a
+    whole-table read of todos passes Aito's 10 MB answer limit on internal,
+    td-20261225025811391391)."""
+    id_col = ID_COL[entity]
+    rows: list[dict] = []
+    while True:
+        response = client.query({"from": entity, "where": where, "select": [id_col] + fields,
+                                 "orderBy": id_col, "offset": len(rows), "limit": 500})
+        rows += response["hits"]
+        if not response["hits"] or len(rows) >= response["total"]:
+            return rows
+
+
+def _is_user(client: AitoClient, user_id: str) -> bool:
+    return bool(client.query({"from": "users", "where": {"user_id": user_id},
+                              "limit": 1})["hits"])
+
+
 def my_work(client: AitoClient, user_id: str) -> Result:
     """The contacts, todos, and deals assigned to `user_id` — one focused lane
-    across the shared CRM. Returns lightweight display rows per entity."""
+    across the shared CRM. Returns lightweight display rows per entity.
+
+    An id that isn't a user is read as an agent instance id, the `owner` that
+    claim_todo writes: its open todos come back (lens "owner"; an agent holds
+    no contacts or deals). A user gets lens "user", the assignments table.
+    td-20261225025811871352."""
     result = Result()
+    if not _is_user(client, user_id):
+        where = {"$and": [{"owner": user_id}] + [{"status": {"$not": s}} for s in _TERMINAL]}
+        result.derived = {"user_id": user_id, "lens": "owner", "contacts": [], "deals": [],
+                          "todos": _rows(client, "todos", where, _FIELDS["todos"])}
+        result.derived["count"] = len(result.derived["todos"])
+        return result
     ids = _assigned_ids(client, user_id)
 
-    def pick(entity, id_col, fields):
-        if not ids[entity]:
+    def pick(entity):
+        wanted = sorted(ids[entity])
+        if not wanted:
             return []
-        rows = client.query({"from": entity, "limit": 100000})["hits"]
-        return [{k: r.get(k) for k in ([id_col] + fields)}
-                for r in rows if r[id_col] in ids[entity]]
+        id_col = ID_COL[entity]
+        where = {id_col: wanted[0]} if len(wanted) == 1 else {"$or": [{id_col: i} for i in wanted]}
+        return _rows(client, entity, where, _FIELDS[entity])
 
-    result.derived = {
-        "user_id": user_id,
-        "contacts": pick("contacts", "contact_id", ["name", "company", "segment", "tier"]),
-        "todos": pick("todos", "todo_id", ["title", "area", "status", "priority", "due_date"]),
-        "deals": pick("deals", "deal_id", ["company", "stage", "value_eur", "probability"]),
-    }
+    result.derived = {"user_id": user_id, "lens": "user",
+                      "contacts": pick("contacts"), "todos": pick("todos"), "deals": pick("deals")}
     result.derived["count"] = sum(len(result.derived[e]) for e in ID_COL)
     return result

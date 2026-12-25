@@ -1115,7 +1115,8 @@ def assign(entity: str, entity_id: str, user_id: str | None = None) -> dict:
 @mcp.tool()
 def my_work(user_id: str) -> dict:
     """The contacts, todos, and deals assigned to a user (docs/27) — their
-    focused lane over the shared CRM."""
+    focused lane over the shared CRM. An id that isn't a user is read as an
+    agent instance id: its open todos, the ones claim_todo gave it (lens "owner")."""
     from . import users
     return users.my_work(_client(), user_id).derived
 
@@ -1130,15 +1131,23 @@ def todos_now(top_n: int = 8) -> dict:
 
 
 @mcp.tool()
-def todos_area(area: str) -> dict:
+def todos_area(area: str, role: str | None = None, owner: str | None = None,
+               status: str | None = None, detail: bool = True,
+               limit: int | None = None, offset: int = 0) -> dict:
     """Todos for one area. Sales and marketing come back laid out by date
     (the calendar lens); operations and R&D come back ranked by priority
-    (the pipeline lens). area: sales, marketing, operations, rnd, experiments."""
+    (the pipeline lens). area: sales, marketing, operations, rnd, experiments.
+
+    A big lane is megabytes with every ticket's detail, so an agent's queue read
+    should narrow it: role= (the lane), owner= (the agent instance id claim_todo
+    wrote) and status= filter in Aito; detail=False leaves the detail text out
+    (fetch one ticket's detail by narrowing further); limit/offset page the
+    ordered list, and `total` counts every match."""
     from . import schema
     client = _client()
-    if area in schema.CALENDAR_AREAS:
-        return todos.calendar(client, area).derived
-    return todos.pipeline(client, area).derived
+    lens = todos.calendar if area in schema.CALENDAR_AREAS else todos.pipeline
+    return lens(client, area, role=role, owner=owner, status=status, detail=detail,
+                limit=limit, offset=offset).derived
 
 
 @mcp.tool()
