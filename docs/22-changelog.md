@@ -14,7 +14,12 @@ meaningful mutation lands here.
 - **entity**: `todo | deal | touch | routine | experiment | event | post`
 - **action**: `created | updated | done | archived | won | lost | logged | validated | invalidated | go | no_go | attended | removed | posted`
 - **summary**: one human line ("deal won: Acme Oy → closed_won (100%)")
-- **detail**: optional JSON of what changed (e.g. the edited fields)
+- **detail**: optional JSON of what changed (e.g. the edited fields). For a todo,
+  every status change carries `status` and `status_from`, `created` carries the
+  starting `status`, and `claimed` carries `by`, so the time in each status can
+  be read from the log. Rows from before this was added hold only the new status
+  (`updated`), or none. Who made any other change isn't stored: the agents'
+  shared connection doesn't say
 
 It's app state, kept in Aito (durable, no filesystem), and — like the other
 app-state tables — outside the CSV load/export machinery.
