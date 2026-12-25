@@ -837,9 +837,16 @@ Todos for one area. Sales and marketing come back laid out by date
     Shows 50 at a time WITHOUT the detail text: `total` counts every match,
     `next_offset` is the offset of the next page (null on the last) and `more`
     says how to get the rest. Narrow with role= (the lane), owner= (the agent
-    instance id claim_todo wrote) and status=. detail=True adds the detail text:
-    read one ticket's with detail=True, limit=1 and its position as offset.
-    limit=None returns everything, which is megabytes for a big lane.
+    instance id claim_todo wrote) and status=. Read one ticket's detail with
+    todo_read(todo_id), never by its position: the order changes as others
+    write. detail=True adds the detail to every row shown; limit=None returns everything, which with detail is megabytes for a big lane.
+
+## todo_read
+
+params: ['todo_id']
+required: ['todo_id']
+Read one todo by its id, with its full detail text, whatever its area or
+    status (closed ones too). An unknown id raises (rule 3).
 
 ## score_post
 
