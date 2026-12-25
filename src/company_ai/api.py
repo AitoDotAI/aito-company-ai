@@ -290,6 +290,18 @@ def create_app(config: Config | None = None) -> FastAPI:
         from . import facts
         return _guarded(lambda: facts.list_facts(client(), company, active_only=active_only))
 
+    @app.get("/api/flow")
+    def flow_route(area: str = "rnd"):
+        """Where work waits, problems by cause, and speed (docs/46)."""
+        from . import flow
+        return _guarded(lambda: flow.board(client(), area).derived)
+
+    @app.get("/api/todos/{todo_id}")
+    def todo_one(todo_id: str):
+        """One todo with its detail, whatever its area or status."""
+        from . import todos as todos_mod
+        return _guarded(lambda: todos_mod.one(client(), todo_id))
+
     @app.get("/api/tech-tree")
     def tech_tree_route():
         """The tech tree: every node with its prerequisites (docs/45)."""

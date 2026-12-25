@@ -70,7 +70,8 @@ An agent says one word when it has to wait; the system works out the rest.
   `waiting_on`), `other_ticket` (needs its id). For `operator`, `waiting_on` can
   hold the question. `review` and `unpicked` (ready, nobody on it) are worked
   out at read. The agent's word wins, and each ticket counts once. A status
-  change clears the reason.
+  change clears the reason. Everyone with a login can read `waiting_on`:
+  neutral words only, nothing confidential about people, money or security.
 - **`waiting_list`** (MCP) lists what waits for a reason, longest first, with
   the questions for the operator. How long comes from the change log.
 - **A problem ticket** has `found_by` (`test`, `review`, `full_gate`,

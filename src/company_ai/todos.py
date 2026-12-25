@@ -105,6 +105,14 @@ def _company_names(client: AitoClient, result: Result, todos: list[dict] | None 
 _OPEN = {"$and": [{"status": {"$not": s}} for s in sorted(schema.TERMINAL_STATUSES)]}
 
 
+def one(client: AitoClient, todo_id: str) -> dict:
+    """One todo with its detail, whatever its area or status. An unknown id raises."""
+    hits = client.query({"from": "todos", "where": {"todo_id": todo_id}, "limit": 1})["hits"]
+    if not hits:
+        raise AssertionError(f"unknown todo_id {todo_id!r}")
+    return {k: hits[0].get(k) for k in schema.TODOS["columns"] if k not in ("rev", "revs")}
+
+
 def waits_for(todo: dict) -> str | None:
     """What an open todo waits for: the agent's own word first, else `review`
     or `unpicked` (ready, nobody on it) from the row itself. None = in work, or
@@ -146,7 +154,9 @@ def waiting(client: AitoClient, reason: str, area: str | None = None,
             if moved.get("waiting_for") == reason and "waiting_for_from" in moved:
                 since[c["entity_id"]] = max(since.get(c["entity_id"], ""), c["at"])
     at = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
-    todos = [{"todo_id": r["todo_id"], "area": r["area"], "role": r.get("role"), "title": r["title"],
+    todos = [{"todo_id": r["todo_id"], "area": r["area"], "title": r["title"],
+              # where to answer: the session holding it, else its lane
+              "asks": r.get("owner") or r.get("role"),
               "question" if reason == "operator" else "waiting_on":
                   r.get("waiting_on") or ("no question written" if reason == "operator" else None),
               "since": since.get(r["todo_id"]),

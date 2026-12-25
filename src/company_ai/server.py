@@ -919,9 +919,18 @@ def claim_todo(todo_id: str, agent: str) -> dict:
 def waiting_list(reason: str = "operator", area: str | None = None) -> dict:
     """What waits for `reason`, longest wait first, with the questions for
     the operator (the person who decides), plus how many open todos wait for each
-    reason. Reasons: operator, condition, other_ticket, other_lane, test_run, machine, unknown, and from
+    reason. `asks` is the session or lane to answer. Reasons: operator, condition, other_ticket, other_lane, test_run, machine, unknown, and from
     the system review and unpicked (ready, nobody on it)."""
     return todos.waiting(_client(), reason, area=area).derived
+
+
+@mcp.tool()
+def flow_board(area: str = "rnd") -> dict:
+    """The R&D flow page's numbers (docs/46): what waits for the operator with
+    the questions, where open work waits and for how long, problems by cause
+    with the sample size, and how fast tickets closed this week. Read-only."""
+    from . import flow
+    return flow.board(_client(), area).derived
 
 
 @mcp.tool()
@@ -1196,8 +1205,7 @@ def todos_area(area: str, role: str | None = None, owner: str | None = None,
 def todo_read(todo_id: str) -> dict:
     """Read one todo by its id, with its full detail text, whatever its area or
     status (closed ones too). An unknown id raises (rule 3)."""
-    row = logbook._todo(_client(), todo_id)
-    return {k: row.get(k) for k in todos.schema.TODOS["columns"] if k not in ("rev", "revs")}
+    return todos.one(_client(), todo_id)
 
 
 @mcp.tool()

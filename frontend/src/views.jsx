@@ -14,6 +14,7 @@ import { ChatThread } from "./assistant.jsx";
 import { conversations, useConversations } from "./conversations.js";
 import { WebView } from "./web.jsx";
 import { TechTree } from "./techtree.jsx";
+import { Flow } from "./flow.jsx";
 import { layout as graphLayout, degrees as graphDegrees } from "./graphlayout.js";
 
 function Placeholder({ needs }) {
@@ -3123,6 +3124,9 @@ export const VIEWS = {
            data: [{ table: "todos", where: { area: "rnd" }, label: "R&D todos" }],
            docsArea: "rnd",
            render: () => <Block title="By priority" ptype="action-pipeline"><AreaAction area="rnd" lens="pipeline" /></Block> },
+  flow:  { title: "R&D flow", desc: "What waits for the operator, where work waits, what causes problems, and how fast tickets close.",
+           prims: ["action-pipeline"],
+           render: () => <Flow /> },
   exp:   { title: "Learning", desc: "Build → Measure → Learn. The validated-learning rate, the running bets, and which kinds of experiment tend to pay off.",
            prims: ["kpi-row", "predict", "action-pipeline"],
            data: [{ table: "experiments" }],
