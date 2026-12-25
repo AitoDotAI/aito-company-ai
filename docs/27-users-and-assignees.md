@@ -54,6 +54,10 @@ out of scope (and wrong for a two-person team).
   The header shows the signed-in name + role.
 - **My work.** A view (and an assignee filter on the area views) that narrows
   contacts / todos / deals to the current user — "what's mine to do."
+  MCP `my_work` with an id that isn't a user reads it as an agent instance
+  id, the `owner` that `claim_todo` writes, and returns that agent's open
+  todos (lens `owner`; a user gets lens `user`). Before 25.12.2026 an agent
+  asking for its own id got nothing (td-20261225025811871352).
 - **Assigning.** An assignee picker on the item editors; MCP `assign` and the
   API PATCH set it. The agent can assign too ("give these new leads to <SDR>").
 - **Users admin.** A small editable list (operator adds the SDR, sets email +

@@ -814,7 +814,8 @@ Assign a work item to a USER (docs/27). `entity` is contacts|todos|deals;
 params: ['user_id']
 required: ['user_id']
 The contacts, todos, and deals assigned to a user (docs/27) — their
-    focused lane over the shared CRM.
+    focused lane over the shared CRM. An id that isn't a user is read as an
+    agent instance id: its open todos, the ones claim_todo gave it (lens "owner").
 
 ## todos_now
 
@@ -827,11 +828,17 @@ The cross-area action surface: the most urgent open todos right now,
 
 ## todos_area
 
-params: ['area']
+params: ['area', 'detail', 'limit', 'offset', 'owner', 'role', 'status']
 required: ['area']
 Todos for one area. Sales and marketing come back laid out by date
     (the calendar lens); operations and R&D come back ranked by priority
     (the pipeline lens). area: sales, marketing, operations, rnd, experiments.
+
+    A big lane is megabytes with every ticket's detail, so an agent's queue read
+    should narrow it: role= (the lane), owner= (the agent instance id claim_todo
+    wrote) and status= filter in Aito; detail=False leaves the detail text out
+    (fetch one ticket's detail by narrowing further); limit/offset page the
+    ordered list, and `total` counts every match.
 
 ## score_post
 
