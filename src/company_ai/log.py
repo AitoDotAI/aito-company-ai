@@ -696,8 +696,6 @@ def add_todo(
     return row
 
 
-# the fields an operator may edit on an existing todo (todo_id is the key;
-# slipped is outcome-only, set at completion)
 def _check_reasons(client: AitoClient, row: dict) -> None:
     """The reason fields of the row as it WILL be (docs/12). Raises with the
     words to choose from; an empty field is fine and means "not stated"."""
@@ -745,6 +743,8 @@ def _wait_moved(before: dict, after: dict) -> dict:
     return {} if old == new else {"waiting_for": new, "waiting_for_from": old}
 
 
+# the fields an operator may edit on an existing todo (todo_id is the key;
+# slipped is outcome-only, set at completion)
 EDITABLE_TODO_FIELDS = {"area", "title", "action_type", "status", "priority",
                         "due_date", "window", "slot", "linked_id", "linked_type",
                         "stakeholder_id", "prep_status", "detail", "role", "owner",

@@ -3,4 +3,4 @@
   Approve the restore drill | May we run it on Saturday? | hours 120.0
   Choose the logo | no question written | hours (just now)
   Set before the log knew | no question written | hours None
-counts: {'antti': 3}
+counts: {'operator': 3}

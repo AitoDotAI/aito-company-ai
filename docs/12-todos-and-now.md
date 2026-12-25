@@ -61,14 +61,14 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
 
 An agent says one word when it has to wait; the system works out the rest.
 
-- **`waiting_for`**: `antti`, `other_lane`, `test_run` (running now), `machine`
+- **`waiting_for`**: `operator` (the person who decides), `other_lane`, `test_run` (running now), `machine`
   (in a queue), `unknown`, `condition` (needs a date or an event in
-  `waiting_on`), `other_ticket` (needs its id). For `antti`, `waiting_on` can
+  `waiting_on`), `other_ticket` (needs its id). For `operator`, `waiting_on` can
   hold the question. `review` and `unpicked` (ready, nobody on it) are worked
   out at read. The agent's word wins, and each ticket counts once. A status
   change clears the reason.
 - **`waiting_list`** (MCP) lists what waits for a reason, longest first, with
-  the questions for Antti. How long comes from the change log.
+  the questions for the operator. How long comes from the change log.
 - **A problem ticket** has `found_by` (`test`, `review`, `full_gate`,
   `our_cloud`, `customer`) and `caused_by`: a ticket id, `repo#number`,
   `original` (it was always there) or `unknown`. A guess is worse than

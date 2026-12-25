@@ -543,11 +543,11 @@ def update_todo(todo_id: str, changes: dict | None = None,
     waiting_on, found_by, caused_by, cause. Each is validated; the
     calendar/pipeline due-date invariant is re-checked.
 
-    WHEN YOU HAVE TO WAIT, say for what, in one word: {"waiting_for": "antti"}.
-    Words: antti, other_lane, test_run (running now), machine (in a queue),
-    unknown; condition (+ waiting_on: a date or event) and other_ticket
-    (+ waiting_on: its id). For antti, waiting_on can hold your question: Antti
-    sees it in waiting_list. A status change clears it; "" clears it by hand.
+    WHEN YOU HAVE TO WAIT, say for what, in one word: {"waiting_for": "operator"}.
+    Words: operator (the person who decides), other_lane, test_run (running now),
+    machine (in a queue), unknown; condition (+ waiting_on: a date or event) and
+    other_ticket (+ waiting_on: its id). For operator, waiting_on can hold your
+    question, which waiting_list shows. A status change clears it; "" clears it by hand.
 
     A problem ticket's `cause`, when you close it: missed_case, side_effect,
     not_tested_at_scale, fragile_test, config_or_deploy, dependency, unknown.
@@ -916,10 +916,10 @@ def claim_todo(todo_id: str, agent: str) -> dict:
 
 
 @mcp.tool()
-def waiting_list(reason: str = "antti", area: str | None = None) -> dict:
-    """What waits for `reason`, longest wait first, with each question asked of
-    Antti, plus how many open todos wait for each reason. Reasons: antti,
-    condition, other_ticket, other_lane, test_run, machine, unknown, and from
+def waiting_list(reason: str = "operator", area: str | None = None) -> dict:
+    """What waits for `reason`, longest wait first, with the questions for
+    the operator (the person who decides), plus how many open todos wait for each
+    reason. Reasons: operator, condition, other_ticket, other_lane, test_run, machine, unknown, and from
     the system review and unpicked (ready, nobody on it)."""
     return todos.waiting(_client(), reason, area=area).derived
 

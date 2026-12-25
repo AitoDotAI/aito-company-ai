@@ -147,8 +147,8 @@ def waiting(client: AitoClient, reason: str, area: str | None = None,
                 since[c["entity_id"]] = max(since.get(c["entity_id"], ""), c["at"])
     at = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
     todos = [{"todo_id": r["todo_id"], "area": r["area"], "role": r.get("role"), "title": r["title"],
-              "question" if reason == "antti" else "waiting_on":
-                  r.get("waiting_on") or ("no question written" if reason == "antti" else None),
+              "question" if reason == "operator" else "waiting_on":
+                  r.get("waiting_on") or ("no question written" if reason == "operator" else None),
               "since": since.get(r["todo_id"]),
               "hours": round((at - datetime.fromisoformat(since[r["todo_id"]])).total_seconds() / 3600, 1)
               if r["todo_id"] in since else None} for r in mine]

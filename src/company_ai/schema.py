@@ -1199,9 +1199,11 @@ def handoff_problem(area: str, status: str, detail: str | None) -> str | None:
                 f"the most useful lines in this queue have been the ones admitting "
                 f"what was left unanswered.")
     return None
+
+
 # What a ticket waits for. The agent sets one word; the last two the system works
 # out when it reads (todos.waits_for), so they can't be set by hand.
-WAITING_FOR = ("antti", "condition", "other_ticket", "other_lane", "test_run", "machine", "unknown")
+WAITING_FOR = ("operator", "condition", "other_ticket", "other_lane", "test_run", "machine", "unknown")
 WAITING_SYSTEM = ("review", "unpicked")
 WAITING_NEEDS_ON = {"condition": "a date or an event", "other_ticket": "a ticket id"}
 FOUND_BY = ("test", "review", "full_gate", "our_cloud", "customer")

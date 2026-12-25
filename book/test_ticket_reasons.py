@@ -52,13 +52,13 @@ def test_one_word_says_what_a_ticket_waits_for(t: bt.TestCaseRun) -> None:
     t.tln(f"in review: {shows(a)}")
 
     t.h1("one word from the agent, which wins over the system's")
-    log.update_todo(client, a, {"waiting_for": "antti"})
-    t.tln(f"in review and waiting for Antti: {shows(a)}")
+    log.update_todo(client, a, {"waiting_for": "operator"})
+    t.tln(f"in review and waiting for the operator: {shows(a)}")
     log.update_todo(client, a, {"waiting_on": "Tuesday or Thursday?"})
     t.tln(f"with the question: {shows(a)}")
-    counts = todos.waiting(client, "antti", area="rnd").derived["counts"]
+    counts = todos.waiting(client, "operator", area="rnd").derived["counts"]
     t.tln(f"counted once: {counts}")
-    assert counts == {"antti": 1, "unpicked": 1}
+    assert counts == {"operator": 1, "unpicked": 1}
 
     t.h1("two reasons need to say on what")
     log.update_todo(client, b, {"waiting_for": "other_ticket", "waiting_on": a})
@@ -78,6 +78,9 @@ def test_one_word_says_what_a_ticket_waits_for(t: bt.TestCaseRun) -> None:
             ("closed_as by hand", {"closed_as": "dropped"})):
         _refused(t, label, lambda c=changes: log.update_todo(client, b, c))
     log.update_todo(client, b, {"waiting_for": ""})
+    stored = client.query({"from": "todos", "where": {"todo_id": b}, "limit": 1})["hits"][0]
+    t.tln(f'  cleared with "": stored as null: {stored.get("waiting_for") is None}')
+    assert stored.get("waiting_for") is None
     _refused(t, "waiting_on with no reason", lambda: log.update_todo(client, b, {"waiting_on": "x"}))
 
     t.h1("a status change clears it")
@@ -98,23 +101,23 @@ def test_one_word_says_what_a_ticket_waits_for(t: bt.TestCaseRun) -> None:
     assert ("None", "other_ticket") in pairs and ("test_run", "None") in pairs
 
 
-def test_the_list_of_what_waits_for_antti(t: bt.TestCaseRun) -> None:
+def test_the_list_of_what_waits_for_the_operator(t: bt.TestCaseRun) -> None:
     client = _fresh()
     old, new = _add(client, "Approve the restore drill"), _add(client, "Choose the logo")
     done, silent = _add(client, "Already closed"), _add(client, "Set before the log knew")
-    log.update_todo(client, new, {"waiting_for": "antti"})
-    log.update_todo(client, old, {"waiting_for": "antti", "waiting_on": "May we run it on Friday?"})
+    log.update_todo(client, new, {"waiting_for": "operator"})
+    log.update_todo(client, old, {"waiting_for": "operator", "waiting_on": "May we run it on Friday?"})
     log.update_todo(client, old, {"waiting_on": "May we run it on Saturday?"})
-    log.update_todo(client, done, {"waiting_for": "antti"})
+    log.update_todo(client, done, {"waiting_for": "operator"})
     log.archive_todo(client, done, "overtaken")
-    client.update_entries("todos", {"todo_id": silent}, {"waiting_for": "antti"})
+    client.update_entries("todos", {"todo_id": silent}, {"waiting_for": "operator"})
     # make the first wait older: the log's own times are seconds apart here
     for r in client.query({"from": "changelog", "where": {"entity_id": old, "action": "updated"}, "limit": 9})["hits"]:
         first = "waiting_for_from" in json.loads(r["detail"])
         client.update_entries("changelog", {"change_id": r["change_id"]},
                               {"at": "2026-12-20T08:00:00+00:00" if first else "2026-12-24T08:00:00+00:00"})
 
-    out = todos.waiting(client, "antti", now="2026-12-25T08:00:00+00:00").derived
+    out = todos.waiting(client, "operator", now="2026-12-25T08:00:00+00:00").derived
     t.h1("oldest first; a reworded question doesn't restart the clock; closed tickets are gone")
     for r in out["todos"]:
         hours = r["hours"] if r["todo_id"] != new else "(just now)"
@@ -171,7 +174,7 @@ def test_sessions_on_the_old_code_leave_the_new_columns_alone(t: bt.TestCaseRun)
     code's three writes, as it sends them, against the new table."""
     client = _fresh()
     a = _add(client, "Held by a new session")
-    log.update_todo(client, a, {"waiting_for": "antti", "waiting_on": "Which one?"})
+    log.update_todo(client, a, {"waiting_for": "operator", "waiting_on": "Which one?"})
     row = client.query({"from": "todos", "where": {"todo_id": a}, "limit": 1})["hits"][0]
 
     t.h1("an edit: a _modify with the changed fields only")
@@ -179,7 +182,7 @@ def test_sessions_on_the_old_code_leave_the_new_columns_alone(t: bt.TestCaseRun)
                           {"priority": 1, "rev": "rv-old", "revs": f"{row['rev']} rv-old"})
     row = client.query({"from": "todos", "where": {"todo_id": a}, "limit": 1})["hits"][0]
     t.tln(f"priority {row['priority']}, waiting_for {row['waiting_for']}, waiting_on {row['waiting_on']}")
-    assert (row["waiting_for"], row["waiting_on"]) == ("antti", "Which one?")
+    assert (row["waiting_for"], row["waiting_on"]) == ("operator", "Which one?")
 
     t.h1("a new ticket: a row without the new columns")
     old_row = {k: None for k in schema.TODOS["columns"] if k not in NEW} | {
@@ -191,6 +194,6 @@ def test_sessions_on_the_old_code_leave_the_new_columns_alone(t: bt.TestCaseRun)
 
     t.h1("closing: the old code doesn't clear the reason, and the lists don't count it")
     client.update_entries("todos", {"todo_id": a}, {"status": "done"})
-    out = todos.waiting(client, "antti").derived
-    t.tln(f"waiting for Antti: {len(out['todos'])}, counts {out['counts']}")
+    out = todos.waiting(client, "operator").derived
+    t.tln(f"waiting for the operator: {len(out['todos'])}, counts {out['counts']}")
     assert not out["todos"]
