@@ -78,12 +78,16 @@ def test_area_read_pages_under_the_response_limit(t: bt.TestCaseRun) -> None:
         t.tln(f"REFUSED: {str(e)[:60]}")
         got = None
     t.tln(f"same todos, same order as the unlimited read: {got == expected} ({len(expected)} todos)")
-    t.tln(f"more than one read: {len(limited.todo_reads) > 1}")
 
     t.h1("the calendar lens and the Now lens through the same client")
+    limited.todo_reads.clear()
     cal = todos.calendar(limited, "sales", as_of=AS_OF).derived["todos"]
     t.tln(f"sales calendar: {len(cal)} todos, matches unlimited: "
           f"{[r['todo_id'] for r in cal] == [r['todo_id'] for r in todos.calendar(client, 'sales', as_of=AS_OF).derived['todos']]}")
+    refused = [(lim, off) for lim, off, size in limited.todo_reads if size > limit]
+    served = [(lim, off) for lim, off, size in limited.todo_reads if size <= limit]
+    t.tln(f"refused reads (limit, offset): {refused}")
+    t.tln(f"served reads (limit, offset): {served}")
     now = todos.now(limited, as_of=AS_OF, with_slip_risk=False).derived["todos"]
     t.tln(f"now: {[r['todo_id'] for r in now] == [r['todo_id'] for r in todos.now(client, as_of=AS_OF, with_slip_risk=False).derived['todos']]}")
 
@@ -142,8 +146,13 @@ def test_my_work_takes_an_agent_owner_id(t: bt.TestCaseRun) -> None:
     t.tln(f"unknown and unclaimed: {users.my_work(client, 'agent-none').derived['count']} items")
 
     t.h1("a user still gets the assignments lens, reading only the assigned rows")
+    # assignments outlive a reseed: start from none, and leave none behind
+    # (test_users counts its own)
+    client.delete_entries("assignments", {"entity": "todos"})
     log.set_assignment(client, "todos", a, "u_sdr")
     limited = LimitedClient(client, 10**9)
     sdr = users.my_work(limited, "u_sdr").derived
-    t.tln(f"lens: {sdr['lens']}, todos: {[r['todo_id'] == a for r in sdr['todos']]}")
+    t.tln(f"lens: {sdr['lens']}, {len(sdr['todos'])} todos, the newly assigned one among them: "
+          f"{a in [r['todo_id'] for r in sdr['todos']]}")
     t.tln(f"todos reads: {[(lim, off) for lim, off, _ in limited.todo_reads]}")
+    log.set_assignment(client, "todos", a, None)

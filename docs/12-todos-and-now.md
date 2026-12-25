@@ -47,6 +47,15 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
 - **Agent (MCP):** `todos_now` and `todos_area` return the same lenses, so a
   Claude session gets the action surface in chat — the Now view *is* the
   action core of the morning brief.
+- **An agent's queue read (25.12.2026, td-20261225025811391391).** On
+  internal the open R&D lane passed Aito's 10 MB answer limit (about 2190
+  rows, 8.8 MB of detail), and `todos_area('rnd')` failed with a 413. Every
+  lens read now pages (500 rows, ordered by id, halved on a 413). A lane
+  that big is still megabytes of JSON with every detail, so `todos_area`
+  takes `role=`, `owner=` (the agent instance id `claim_todo` wrote) and
+  `status=`, which filter in Aito; `detail=False` leaves the detail text
+  out; `limit`/`offset` page the ordered list, and `total` counts every
+  match. The default output is unchanged.
 
 ```sh
 uv run company-ai load-todos --seed
