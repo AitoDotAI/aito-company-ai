@@ -14,10 +14,11 @@ nothing back.
 
 import json
 from datetime import date
+from unittest import mock
 
 import booktest as bt
 
-from company_ai import loaders, log, todos, users
+from company_ai import loaders, log, server, todos, users
 from company_ai.aito import AitoClient, AitoError
 from company_ai.config import SEED_DIR, Config
 
@@ -128,6 +129,50 @@ def test_area_filters_and_lean_rows(t: bt.TestCaseRun) -> None:
           f"total: {page['total']} (of {len(rnd)})")
     full = todos.pipeline(client, "rnd", as_of=AS_OF).derived
     t.tln(f"no limit: {len(full['todos'])} todos, total {full['total']}")
+
+
+def test_the_tool_shows_50_titles_unless_asked_for_more(t: bt.TestCaseRun) -> None:
+    """A bare todos_area('rnd') on internal put about 10 MB into the caller's
+    context. Antti, 25.12.2026: 50 titles at a time by default."""
+    client = _client()
+    _load(client)
+    rows = client.query({"from": "todos", "where": {"area": "rnd"}, "limit": 100})["hits"]
+    columns = set(todos.schema.TODOS["columns"])
+    client.upload_batch("todos", [
+        {k: v for k, v in r.items() if k in columns} | {"todo_id": f"{r['todo_id']}-copy{n}", "status": "ready"}
+        for n in range(4) for r in rows])
+    whole = [r["todo_id"] for r in todos.pipeline(client, "rnd").derived["todos"]]
+
+    with mock.patch.object(server, "_client", lambda: client):
+        t.h1("a bare call")
+        first = server.todos_area("rnd")
+        t.tln(f"{len(first['todos'])} todos of {first['total']}, "
+              f"with detail: {any('detail' in r for r in first['todos'])}")
+        t.tln(f"more: {first['more']}")
+
+        t.h1("following the line it gives reaches every row once, in order")
+        ids, offset, calls = [], 0, 0
+        while offset is not None:
+            page = server.todos_area("rnd", offset=offset)
+            ids += [r["todo_id"] for r in page["todos"]]
+            offset, calls = page["next_offset"], calls + 1
+        t.tln(f"same as the whole list: {ids == whole}, calls: {calls}")
+        t.tln(f"the last page says: {page['more']}")
+
+        t.h1("asking for more")
+        one = server.todos_area("rnd", detail=True, limit=1, offset=3)
+        t.tln(f"detail=True, limit=1, offset=3: one row {[r['todo_id'] for r in one['todos']] == whole[3:4]}, "
+              f"with detail: {'detail' in one['todos'][0]}")
+        everything = server.todos_area("rnd", detail=True, limit=None)
+        t.tln(f"limit=None, detail=True: {len(everything['todos'])} of {everything['total']}, "
+              f"with detail: {all('detail' in r for r in everything['todos'])}, more: {everything['more']}")
+        beyond = server.todos_area("rnd", offset=10_000)
+        t.tln(f"past the end: {len(beyond['todos'])} todos, more: {beyond['more']}")
+        calendar = server.todos_area("sales")
+        t.tln(f"sales (by date): {len(calendar['todos'])} of {calendar['total']}, more: {calendar['more']}")
+    loaders.load_todos(client, SEED_DIR)
+    assert len(first["todos"]) == 50 and ids == whole and len(whole) > 50
+    assert not any("detail" in r for r in first["todos"])
 
 
 def test_my_work_takes_an_agent_owner_id(t: bt.TestCaseRun) -> None:
