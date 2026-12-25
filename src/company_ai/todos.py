@@ -45,6 +45,9 @@ _ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id"}
 
 def _fetch(client: AitoClient, result: Result, table: str, where: dict | None = None,
            select: list[str] | None = None) -> list[dict]:
+    """Every row matching `where`, in pages. Known limit: offset paging can skip
+    or repeat a row if rows are inserted or deleted mid-listing, which is fine
+    for a board view."""
     rows: list[dict] = []
     page = _PAGE
     while True:
@@ -56,6 +59,8 @@ def _fetch(client: AitoClient, result: Result, table: str, where: dict | None = 
         try:
             response = client.query(request)
         except AitoError as e:
+            # TODO: match a status or code field once AitoError carries one;
+            # today it is only the message text
             if "response_too_large" in str(e) and page > 1:
                 page //= 2
                 continue
