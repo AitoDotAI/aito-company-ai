@@ -13,7 +13,9 @@ nothing back.
 """
 
 import json
+import tempfile
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 import booktest as bt
@@ -225,3 +227,69 @@ def test_my_work_takes_an_agent_owner_id(t: bt.TestCaseRun) -> None:
           f"{a in [r['todo_id'] for r in sdr['todos']]}")
     t.tln(f"todos reads: {[(lim, off) for lim, off, _ in limited.todo_reads]}")
     log.set_assignment(client, "todos", a, None)
+
+
+def test_whole_table_reads_stay_under_the_response_limit(t: bt.TestCaseRun) -> None:
+    """The reads that need every ticket: drag-reorder, the CSV export and the
+    rev migration. Each took the whole table with its bodies in one _query, and
+    on internal (26.12.2026: 3174 todos, 13.6 MB) that one read gets a 413."""
+    client = _client()
+    _load(client)
+    rows = client.query({"from": "todos", "limit": 10000})["hits"]
+    limit = 2 * max(len(json.dumps(r).encode()) for r in rows) + 600
+    limited = LimitedClient(client, limit)
+    t.tln(f"{len(rows)} todos, one whole read is over the limit: "
+          f"{len(json.dumps(rows).encode()) > limit}")
+
+    def attempt(label: str, fn):
+        try:
+            return fn()
+        except AitoError as e:
+            t.tln(f"{label} REFUSED: {str(e)[:60]}")
+
+    t.h1("drag-reorder: the first two of the rnd lane swapped")
+    lane = [r["todo_id"] for r in todos.pipeline(client, "rnd", as_of=AS_OF).derived["todos"]]
+    wanted = [lane[1], lane[0], *lane[2:]]
+    attempt("reorder", lambda: log.reorder_todos(limited, wanted))
+    got = [r["todo_id"] for r in todos.pipeline(client, "rnd", as_of=AS_OF).derived["todos"]]
+    t.tln(f"the lane is in the new order: {got == wanted}")
+    try:
+        log.reorder_todos(client, ["td-none"])
+        t.tln("an unknown id was accepted (WRONG)")
+    except AssertionError as e:
+        t.tln(f"an unknown id still raises: {e}")
+
+    t.h1("CSV export: every ticket once, the same file as an unlimited read")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = attempt("export", lambda: loaders.export_table(limited, "todos", Path(tmp) / "a"))
+        whole, _ = loaders.export_table(client, "todos", Path(tmp) / "b")
+        if out:
+            t.tln(f"rows: {out[1] == len(rows)}, same bytes: {out[0].read_bytes() == whole.read_bytes()}")
+
+    t.h1("rev migration: reads through the limit, and finds nothing left to do")
+    log.migrate_todo_revs(client)
+    report = attempt("migration", lambda: log.migrate_todo_revs(limited))
+    t.tln(f"all rows seen: {bool(report) and report['todos'] == len(rows)}, "
+          f"versioned now: {report and report['versioned']}")
+
+
+def test_a_read_near_the_limit_warns(t: bt.TestCaseRun) -> None:
+    """Aito refuses an answer over 10 MB. A read that comes near it logs a
+    warning, so the next growing table is heard of before it fails."""
+    class Reply:
+        status_code = 200
+
+        def __init__(self, size):
+            self.content = b"x" * size
+
+        def json(self):
+            return {"hits": [], "total": 0}
+
+    client = AitoClient("http://stub")
+    for size in (7_900_000, 8_100_000):
+        with mock.patch("company_ai.aito._SESSION.request", return_value=Reply(size)), \
+                mock.patch("company_ai.aito._LOG.warning", create=True) as warning:
+            client.query({"from": "todos", "where": {"title": "a made-up title"}, "limit": 5})
+        said = [c.args[0] % c.args[1:] for c in warning.call_args_list]
+        t.tln(f"{size} bytes: {said or 'no warning'}")
+        t.tln(f"  the filter's text is left out: {'made-up' not in str(said)}")

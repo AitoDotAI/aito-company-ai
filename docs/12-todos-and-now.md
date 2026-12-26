@@ -60,6 +60,12 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
   `todo_read(todo_id)` returns one ticket with its detail; it goes by id because
   a position in the list moves as others write. The dashboard, the assistant and the week-prep composer still
   read whole lists.
+- **Whole-table reads (26.12.2026).** Drag-reorder, the CSV export and the
+  rev migration read every ticket in one answer, which on internal had grown
+  to 13.6 MB and was refused. They page too now (`aito.read_all`), and reorder
+  and the migration read only ids and the one field they need. Any single
+  `_query` answer over 8 MB logs a warning naming the table, so that the next
+  growing table is heard of before Aito refuses it.
 
 ### Why a ticket waits, and what caused a problem
 

@@ -44,3 +44,30 @@ def test_export_unknown_table_asserts(t: bt.TestCaseRun) -> None:
             raise RuntimeError("exported an unknown table")
         except AssertionError as e:
             t.tln(str(e))
+
+
+def test_export_notices_a_swap_mid_read(t: bt.TestCaseRun) -> None:
+    """One row deleted and another added between two pages leaves the count as it
+    was, but shifts the pages: one row is read twice and one never. A backup
+    must not be written from that."""
+    class Swapped:
+        """1000 rows in two pages. Between them the last row is deleted and one
+        that sorts first is added, so the second page starts one row early."""
+
+        def count(self, table):
+            return 1000
+
+        def query(self, body):
+            ids = [f"c{i:04d}" for i in range(1000)]
+            if body.get("offset"):
+                ids = ["b0000", *ids[:-1]]
+            at = body.get("offset", 0)
+            return {"hits": [{"contact_id": i} for i in ids[at:at + body["limit"]]], "total": 1000}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            _, n = loaders.export_table(Swapped(), "contacts", Path(tmp))
+            t.tln(f"wrote {n} rows, one of them twice (WRONG)")
+        except AssertionError as e:
+            t.tln(f"raised: {e}")
+        t.tln(f"file written: {any(Path(tmp).iterdir())}")

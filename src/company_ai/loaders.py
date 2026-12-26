@@ -15,7 +15,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import schema
-from .aito import AitoClient, AitoError
+from .aito import AitoClient, AitoError, read_all
 
 ROLODEX_FILE = "rolodex.csv"
 TOUCHES_FILE = "touches.csv"
@@ -1162,7 +1162,17 @@ def export_table(client: AitoClient, table: str, out_dir: Path) -> tuple[Path, i
         "documents": DERIVED_DOCUMENT_COLUMNS, "facts": DERIVED_FACT_COLUMNS,
     }.get(table, set())
     columns = [c for c in schema.TABLES[table]["columns"] if c not in derived]
-    rows = client.query({"from": table, "limit": 100000})["hits"]
+    key = next(iter(schema.TABLES[table]["columns"]))   # the table's id
+    before = client.count(table)
+    rows = read_all(client, table, key)
+    # pages can skip a row when someone writes mid-read; a backup must not
+    assert before == len(rows) == client.count(table), (
+        f"{table} changed during the export (had {before} rows, read {len(rows)}); run it again")
+    # a row gone and another added keeps the count, but shifts the pages
+    ids = [r[key] for r in rows]
+    repeated = sorted({i for i in ids if ids.count(i) > 1}) if len(set(ids)) < len(ids) else []
+    assert not repeated, (f"{table} read {key} {repeated[:5]} more than once: it changed during the "
+                          "export (run it again), or the id is stored twice")
     rows.sort(key=lambda r: str(r.get(columns[0], "")))
 
     def fmt(col: str, value) -> str:
