@@ -1168,6 +1168,11 @@ def export_table(client: AitoClient, table: str, out_dir: Path) -> tuple[Path, i
     # pages can skip a row when someone writes mid-read; a backup must not
     assert before == len(rows) == client.count(table), (
         f"{table} changed during the export (had {before} rows, read {len(rows)}); run it again")
+    # a row gone and another added keeps the count, but shifts the pages
+    ids = [r[key] for r in rows]
+    repeated = sorted({i for i in ids if ids.count(i) > 1}) if len(set(ids)) < len(ids) else []
+    assert not repeated, (f"{table} read {key} {repeated[:5]} more than once: it changed during the "
+                          "export (run it again), or the id is stored twice")
     rows.sort(key=lambda r: str(r.get(columns[0], "")))
 
     def fmt(col: str, value) -> str:
