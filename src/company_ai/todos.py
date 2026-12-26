@@ -21,7 +21,7 @@ from datetime import date, datetime, timezone
 from . import clock
 from . import schema
 from . import aitowhy, history
-from .aito import AitoClient, AitoError
+from .aito import AitoClient, read_all
 
 # the open worklist excludes terminal todos: done (completed) and archived
 # (abandoned). Both drop out of every lens; archived also advances nothing.
@@ -36,10 +36,9 @@ class Result:
     derived: dict | None = None
 
 
-# Aito refuses a _query answer over 10 MB (413 response_too_large). The open rnd
-# lane on internal passed it in one read on 25.12.2026 (about 2190 rows, 8.8 MB
-# of detail; td-20261225025811391391), so every read here pages, ordered by the
-# table's id so pages neither overlap nor skip, and halves the page on a 413.
+# The open rnd lane on internal passed Aito's 10 MB answer limit in one read on
+# 25.12.2026 (about 2190 rows, 8.8 MB of detail; td-20261225025811391391), so
+# every read here pages by the table's id (aito.read_all).
 _PAGE = 500
 _ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id",
           "changelog": "change_id"}
@@ -47,30 +46,8 @@ _ORDER = {"todos": "todo_id", "contacts": "contact_id", "deals": "deal_id",
 
 def _fetch(client: AitoClient, result: Result, table: str, where: dict | None = None,
            select: list[str] | None = None) -> list[dict]:
-    """Every row matching `where`, in pages. Known limit: offset paging can skip
-    or repeat a row if rows are inserted or deleted mid-listing, which is fine
-    for a board view."""
-    rows: list[dict] = []
-    page = _PAGE
-    while True:
-        request = {"from": table, "where": where or {}, "orderBy": _ORDER[table], "limit": page}
-        if rows:
-            request["offset"] = len(rows)
-        if select:
-            request["select"] = select
-        try:
-            response = client.query(request)
-        except AitoError as e:
-            # TODO: match a status or code field once AitoError carries one;
-            # today it is only the message text
-            if "response_too_large" in str(e) and page > 1:
-                page //= 2
-                continue
-            raise
-        result.calls.append(("_query", request, response))
-        rows += response["hits"]
-        if not response["hits"] or len(rows) >= response["total"]:
-            return rows
+    """Every row matching `where`, in pages, each page recorded in `result`."""
+    return read_all(client, table, _ORDER[table], where, select, _PAGE, result.calls)
 
 
 def _any_of(field: str, values) -> dict | None:

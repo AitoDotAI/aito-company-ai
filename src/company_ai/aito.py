@@ -6,6 +6,7 @@ query body passed through, never anything computed here.
 
 import contextvars
 import json
+import logging
 import threading
 import time
 from typing import Any
@@ -92,8 +93,44 @@ _RETRIES = 3
 _BACKOFF_S = 0.5
 
 
+# Aito refuses a _query answer over 10 MB (413 response_too_large). A read that
+# comes near it is logged, so a growing table is heard of before it fails.
+WARN_ANSWER_BYTES = 8_000_000
+_LOG = logging.getLogger(__name__)
+
+
 class AitoError(RuntimeError):
     pass
+
+
+def read_all(client, table: str, key: str, where: dict | None = None,
+             select: list[str] | None = None, page: int = 500,
+             calls: list | None = None) -> list[dict]:
+    """Every row matching `where`, in pages ordered by `key` (the table's id),
+    so pages neither overlap nor skip; a page Aito refuses as too large is
+    halved. Known limit: offset paging can skip or repeat a row if rows are
+    inserted or deleted mid-read. `calls` collects (kind, request, response)."""
+    rows: list[dict] = []
+    while True:
+        request = {"from": table, "where": where or {}, "orderBy": key, "limit": page}
+        if rows:
+            request["offset"] = len(rows)
+        if select:
+            request["select"] = select
+        try:
+            response = client.query(request)
+        except AitoError as e:
+            # TODO: match a status or code field once AitoError carries one;
+            # today it is only the message text
+            if "response_too_large" in str(e) and page > 1:
+                page //= 2
+                continue
+            raise
+        if calls is not None:
+            calls.append(("_query", request, response))
+        rows += response["hits"]
+        if not response["hits"] or len(rows) >= response["total"]:
+            return rows
 
 
 class AitoClient:
@@ -137,6 +174,14 @@ class AitoClient:
                           "body": body if isinstance(body, dict) else None})
         if response.status_code >= 400:
             raise AitoError(f"{method} {path} -> {response.status_code}: {response.text}")
+        size = len(getattr(response, "content", b"") or b"")
+        if path == "/api/v2/_query" and size > WARN_ANSWER_BYTES:
+            # table and shape only: a `where` can carry ticket or customer text
+            shape = body if isinstance(body, dict) else {}
+            _LOG.warning("Aito answer of %.1f MB is near the 10 MB limit: from=%s limit=%s select=%s; "
+                         "read it in pages (aito.read_all)", size / 1e6, shape.get("from")
+                         if isinstance(shape.get("from"), str) else "(nested)",
+                         shape.get("limit"), shape.get("select"))
         return response.json()
 
     def version(self) -> dict:

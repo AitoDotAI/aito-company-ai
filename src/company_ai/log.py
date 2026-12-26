@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from . import changelog, facts, schema, search
-from .aito import AitoClient
+from .aito import AitoClient, read_all
 from .loaders import (TODO_REASON_COLUMNS, deal_search_columns, parse_channel_row, parse_deal_row, parse_event_row,
                       parse_experiment_row, parse_material_row,
                       parse_post_row, parse_rolodex_row, parse_routine_row,
@@ -443,7 +443,7 @@ def migrate_todo_revs(client: AitoClient) -> dict:
     Idempotent: versioned rows are left alone. Returns counts; raises if any
     row is still unversioned afterwards."""
     _ensure_rev_column(client)
-    rows = client.query({"from": "todos", "limit": 100000})["hits"]
+    rows = read_all(client, "todos", "todo_id", select=["todo_id", "rev"])
     todo = [r["todo_id"] for r in rows if not r.get("rev")]
     for todo_id in todo:
         rev = f"rv-{uuid.uuid4().hex}"
@@ -452,7 +452,7 @@ def migrate_todo_revs(client: AitoClient) -> dict:
                          "set": {"rev": rev, "revs": rev}})
     if todo:
         client.optimize("todos")
-    left = [r["todo_id"] for r in client.query({"from": "todos", "limit": 100000})["hits"]
+    left = [r["todo_id"] for r in read_all(client, "todos", "todo_id", select=["todo_id", "rev"])
             if not r.get("rev")]
     if left:
         raise TodoWriteNotPersisted(f"still unversioned after migration: {left[:10]}")
@@ -598,7 +598,9 @@ def reorder_todos(client: AitoClient, ordered_ids: list[str]) -> int:
     `ordered_ids` (the visible list, top → bottom). One row-addressed write per
     todo whose position actually changed (a drag moves a few), never a
     whole-table rewrite. Unknown ids raise (rule 3)."""
-    by_id = {t["todo_id"]: t for t in client.query({"from": "todos", "limit": 10000})["hits"]}
+    # ids and positions only: the whole rows passed Aito's answer limit
+    by_id = {t["todo_id"]: t for t in
+             read_all(client, "todos", "todo_id", select=["todo_id", "sort_order"], page=5000)}
     unknown = [i for i in ordered_ids if i not in by_id]
     if unknown:
         raise AssertionError(f"unknown todo_id(s) {unknown}")
