@@ -33,6 +33,12 @@ describe("R&D flow", () => {
     expect(screen.getByText("10 more")).toBeInTheDocument();
   });
 
+  it("shows the server's error instead of a blank page", async () => {
+    api.flow.mockRejectedValue(new Error("HTTP 500"));
+    render(<Flow />);
+    expect(await screen.findByText(/HTTP 500/)).toBeInTheDocument();
+  });
+
   it("opens a ticket's text in place", async () => {
     api.flow.mockResolvedValue(BOARD);
     api.todo.mockResolvedValue({ detail: "The whole brief." });
