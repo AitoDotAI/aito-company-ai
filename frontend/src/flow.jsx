@@ -55,10 +55,10 @@ function Tickets({ group }) {
 }
 
 export function Flow() {
-  const { data: d, error, loading } = useAsync(() => api.flow("rnd"), []);
+  const { data: d, err, loading } = useAsync(() => api.flow("rnd"), []);
   const [picked, setPicked] = useState(null);
   if (loading) return <Loading />;
-  if (error) return <ErrorBox msg={error} />;
+  if (err) return <ErrorBox msg={err} />;
   const { operator, reasons, problems: p, speed: s } = d;
   const top = Math.max(1, ...reasons.map((r) => r.count));
   return (
