@@ -1,6 +1,6 @@
 # the remote tool surface (read + safe writes)
 
-78 tools exposed over HTTP:
+79 tools exposed over HTTP:
   account_sheet
   add_channel
   add_contact
@@ -30,6 +30,7 @@
   engagement_kpis
   experiment_board
   fact_ledger
+  flow_board
   funnel
   graph_questions
   graph_search

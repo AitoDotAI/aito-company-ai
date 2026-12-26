@@ -671,8 +671,16 @@ params: ['area', 'reason']
 required: []
 What waits for `reason`, longest wait first, with the questions for
     the operator (the person who decides), plus how many open todos wait for each
-    reason. Reasons: operator, condition, other_ticket, other_lane, test_run, machine, unknown, and from
+    reason. `asks` is the session or lane to answer. Reasons: operator, condition, other_ticket, other_lane, test_run, machine, unknown, and from
     the system review and unpicked (ready, nobody on it).
+
+## flow_board
+
+params: ['area']
+required: []
+The R&D flow page's numbers (docs/46): what waits for the operator with
+    the questions, where open work waits and for how long, problems by cause
+    with the sample size, and how fast tickets closed this week. Read-only.
 
 ## archive_todo
 

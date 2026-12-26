@@ -12,7 +12,7 @@ meaningful mutation lands here.
 `change_id · at (UTC) · entity · entity_id · action · summary · detail`
 
 - **entity**: `todo | deal | touch | routine | experiment | event | post`
-- **action**: `created | updated | done | archived | won | lost | logged | validated | invalidated | go | no_go | attended | removed | posted`
+- **action**: `created | updated | done | archived | won | lost | logged | validated | invalidated | go | no_go | attended | removed | posted | log_complete`
 - **summary**: one human line ("deal won: Acme Oy → closed_won (100%)")
 - **detail**: optional JSON of what changed (e.g. the edited fields). For a todo,
   every status change carries `status` and `status_from`, `created` carries the

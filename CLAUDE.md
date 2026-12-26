@@ -158,4 +158,7 @@ names, numbers, or non-public company data anywhere in tracked files.
 - One fact ledger (facts as kind/slot + value with several sources by id; agents write unconfirmed facts; a Facts list in the Knowledge graph view and "Facts from this note" on documents; status computed at read: active/unconfirmed/superseded/review): `docs/43-fact-ledger.md` (spec, for review)
 - Web insights (KPI → what led to it, content and what goes with it, association not effect; honest at small counts, n ≥ 5 and ranking by excess; the consent break and beta traffic marked; the Web view laid out like the e-commerce Analytics page): `docs/44-web-insights.md` (spec, for review)
 - Tech tree (product and research lines as nodes with prerequisites; `tech_nodes`, MCP `tech_tree`/`upsert_tech_node` refusing cycles and unknown prerequisites; Knowledge → Tech tree; the real tree stays out of the repo): `docs/45-tech-tree.md`
+- R&D flow (one read-only screen: what waits for the operator with the
+  questions, where work waits, problems by cause with the sample size, speed;
+  `flow.board`, MCP `flow_board`; no figures per agent): `docs/46-rnd-flow.md`
 - Extending it (add a table / view / routine — the checklist): `docs/19-extending.md`; contributor setup in `CONTRIBUTING.md`
