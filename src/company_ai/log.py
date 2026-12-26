@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from . import changelog, facts, schema, search
 from .aito import AitoClient
-from .loaders import (deal_search_columns, parse_channel_row, parse_deal_row, parse_event_row,
+from .loaders import (TODO_REASON_COLUMNS, deal_search_columns, parse_channel_row, parse_deal_row, parse_event_row,
                       parse_experiment_row, parse_material_row,
                       parse_post_row, parse_rolodex_row, parse_routine_row,
                       parse_session_row, parse_todo_row, parse_touch_row)
@@ -560,7 +560,8 @@ def complete_todo(
     row as read back after the write.
     """
     as_of = as_of or date.today()
-    before, todo = _write_todo(client, todo_id, lambda row: {"status": "done"})
+    before, todo = _write_todo(client, todo_id, lambda row: {
+        "status": "done", **_on_status_change(row, "done")})
 
     deal = None
     deal_change = any(v is not None for v in
@@ -570,19 +571,25 @@ def complete_todo(
             client, todo["linked_id"], stage=deal_stage, probability=deal_probability,
             blocker=deal_blocker, champion_present=champion_present, as_of=as_of)
     changelog.record(client, "todo", todo_id, "done", f"done: {todo['title']}",
-                     detail={"status": "done", "status_from": before["status"]})
+                     detail={"status": "done", "status_from": before["status"], **_wait_moved(before, todo)})
     return {"todo": todo, "deal": deal}
 
 
-def archive_todo(client: AitoClient, todo_id: str) -> dict:
+def archive_todo(client: AitoClient, todo_id: str, reason: str | None = None) -> dict:
     """Archive (abandon) a todo — a terminal state distinct from done. Unlike
     complete_todo it advances nothing (no deal move, no outcome logged); it
     just drops the action from the open lenses, which already exclude terminal
     statuses. One row-addressed write (`_write_todo`). Unknown id raises
-    (rule 3). Returns the todo as read back after the write."""
-    before, todo = _write_todo(client, todo_id, lambda row: {"status": "archived"})
+    (rule 3). `reason` (overtaken, duplicate, dropped) is kept as `closed_as`;
+    without one it stays empty, "not stated". Returns the todo as read back
+    after the write."""
+    if reason is not None and reason not in schema.ARCHIVED_AS:
+        raise AssertionError(f"unknown reason {reason!r}; use one of {', '.join(schema.ARCHIVED_AS)}")
+    before, todo = _write_todo(client, todo_id, lambda row: {
+        "status": "archived", **_on_status_change(row, "archived", reason)})
     changelog.record(client, "todo", todo_id, "archived", f"archived: {todo['title']}",
-                     detail={"status": "archived", "status_from": before["status"]})
+                     detail={"status": "archived", "status_from": before["status"],
+                             **({"closed_as": reason} if reason else {}), **_wait_moved(before, todo)})
     return {"todo": todo}
 
 
@@ -639,6 +646,11 @@ def add_todo(
     detail: str | None = None,
     role: str | None = None,
     owner: str | None = None,
+    waiting_for: str | None = None,
+    waiting_on: str | None = None,
+    found_by: str | None = None,
+    caused_by: str | None = None,
+    cause: str | None = None,
 ) -> dict:
     """Add an action to the todos table (validated like a CSV load, written
     to the live Aito instance). Calendar areas (sales, marketing) need a
@@ -664,6 +676,10 @@ def add_todo(
 
     contact_ids, deal_ids = _todo_link_ids(client)
     row = parse_todo_row(raw, contact_ids, deal_ids)
+    row |= {"waiting_for": waiting_for or None, "waiting_on": waiting_on or None,
+            "found_by": found_by or None, "caused_by": caused_by or None, "cause": cause or None,
+            "closed_as": "done" if status == "done" else None}
+    _check_reasons(client, row)
     _ensure_rev_column(client)
     row["rev"] = row["revs"] = f"rv-{uuid.uuid4().hex}"   # unique: no rev value is ever reused
     earlier = _recent_same(client, "todos", {"title": title, "area": area},
@@ -676,15 +692,63 @@ def add_todo(
     client.upload_batch("todos", [row])
     _after_insert("todo", row["todo_id"], lambda: changelog.record(
         client, "todo", row["todo_id"], "created", f"todo: {title} ({area})",
-        detail={"status": status}))
+        detail={"status": status, **_wait_moved({}, row)}))
     return row
+
+
+def _check_reasons(client: AitoClient, row: dict) -> None:
+    """The reason fields of the row as it WILL be (docs/12). Raises with the
+    words to choose from; an empty field is fine and means "not stated"."""
+    todo_id, waits, on = row["todo_id"], row.get("waiting_for"), row.get("waiting_on")
+    if waits in schema.WAITING_SYSTEM:
+        raise AssertionError(f"waiting_for {waits!r} is worked out by the system, not set; "
+                             f"use one of {', '.join(schema.WAITING_FOR)}")
+    if waits and waits not in schema.WAITING_FOR:
+        raise AssertionError(f"unknown waiting_for {waits!r}; use one of {', '.join(schema.WAITING_FOR)}")
+    if on and not waits:
+        raise AssertionError("waiting_on needs waiting_for")
+    if waits in schema.WAITING_NEEDS_ON and not on:
+        raise AssertionError(f"waiting_for {waits!r} needs waiting_on: {schema.WAITING_NEEDS_ON[waits]}")
+    if waits == "other_ticket" and (on == todo_id or not _todo_rows(client, on)):
+        raise AssertionError(f"waiting_on must be another existing ticket, got {on!r}")
+    found, by, cause = row.get("found_by"), row.get("caused_by"), row.get("cause")
+    if (by or cause) and not found:
+        raise AssertionError("caused_by and cause belong to a problem ticket: set found_by, "
+                             f"one of {', '.join(schema.FOUND_BY)}")
+    if found and found not in schema.FOUND_BY:
+        raise AssertionError(f"unknown found_by {found!r}; use one of {', '.join(schema.FOUND_BY)}")
+    if found and not by:
+        raise AssertionError("found_by needs caused_by: a ticket id, repo#number, original or unknown")
+    if by and by not in ("original", "unknown") and not re.fullmatch(r"[\w.-]+(/[\w.-]+)?#\d+", by):
+        if by == todo_id or not _todo_rows(client, by):
+            raise AssertionError(f"caused_by must be an existing ticket id, repo#number, "
+                                 f"original or unknown, got {by!r}")
+    if cause and cause not in schema.CAUSES:
+        raise AssertionError(f"unknown cause {cause!r}; use one of {', '.join(schema.CAUSES)}")
+
+
+def _on_status_change(row: dict, status: str, closed_as: str | None = None) -> dict:
+    """What a move to `status` does to the reason fields: an old wait never
+    lingers, and closed_as is set on closing and emptied on reopening."""
+    fields = {f: None for f in ("waiting_for", "waiting_on") if row.get(f)}
+    closed_as = "done" if status == "done" else closed_as
+    if closed_as != row.get("closed_as"):
+        fields["closed_as"] = closed_as
+    return fields
+
+
+def _wait_moved(before: dict, after: dict) -> dict:
+    """Both ends of a change of waiting_for, for the change log."""
+    old, new = before.get("waiting_for"), after.get("waiting_for")
+    return {} if old == new else {"waiting_for": new, "waiting_for_from": old}
 
 
 # the fields an operator may edit on an existing todo (todo_id is the key;
 # slipped is outcome-only, set at completion)
 EDITABLE_TODO_FIELDS = {"area", "title", "action_type", "status", "priority",
                         "due_date", "window", "slot", "linked_id", "linked_type",
-                        "stakeholder_id", "prep_status", "detail", "role", "owner"}
+                        "stakeholder_id", "prep_status", "detail", "role", "owner",
+                        "waiting_for", "waiting_on", "found_by", "caused_by", "cause"}
 
 
 def update_todo(client: AitoClient, todo_id: str, changes: dict,
@@ -757,7 +821,14 @@ def update_todo(client: AitoClient, todo_id: str, changes: dict,
         if append_detail:
             base = row.get("detail") or ""
             fields["detail"] = f"{base}\n\n{append_detail}" if base else append_detail
+        if "status" in fields and fields["status"] != row["status"]:
+            fields = {**_on_status_change(row, fields["status"]), **fields}
+        if fields.get("waiting_for", row.get("waiting_for")) != row.get("waiting_for") \
+                and "waiting_on" not in fields and row.get("waiting_on"):
+            fields["waiting_on"] = None      # it belonged to the old reason
         row.update(fields)
+        if set(fields) & set(TODO_REASON_COLUMNS):
+            _check_reasons(client, row)
 
         problem = schema.handoff_problem(row["area"], row["status"], row.get("detail"))
         if problem:
@@ -782,6 +853,7 @@ def update_todo(client: AitoClient, todo_id: str, changes: dict,
                      f"updated: {row['title']} ({', '.join(edited)})",
                      detail={**changes,
                              **({"status_from": before["status"]} if "status" in changes else {}),
+                             **_wait_moved(before, row),
                              **({"append_detail": append_detail} if append_detail else {})})
     return row
 

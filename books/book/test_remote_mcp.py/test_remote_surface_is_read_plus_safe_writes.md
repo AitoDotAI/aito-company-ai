@@ -1,6 +1,6 @@
 # the remote tool surface (read + safe writes)
 
-77 tools exposed over HTTP:
+78 tools exposed over HTTP:
   account_sheet
   add_channel
   add_contact
@@ -70,6 +70,7 @@
   update_document
   update_todo
   upsert_tech_node
+  waiting_list
   web_digest
   web_kpis
   web_paths

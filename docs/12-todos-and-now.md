@@ -61,6 +61,33 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
   a position in the list moves as others write. The dashboard, the assistant and the week-prep composer still
   read whole lists.
 
+### Why a ticket waits, and what caused a problem
+
+An agent says one word when it has to wait; the system works out the rest.
+
+- **`waiting_for`**: `operator` (the person who decides), `other_lane`, `test_run` (running now), `machine`
+  (in a queue), `unknown`, `condition` (needs a date or an event in
+  `waiting_on`), `other_ticket` (needs its id). For `operator`, `waiting_on` can
+  hold the question. `review` and `unpicked` (ready, nobody on it) are worked
+  out at read. The agent's word wins, and each ticket counts once. A status
+  change clears the reason.
+- **`waiting_list`** (MCP) lists what waits for a reason, longest first, with
+  the questions for the operator. How long comes from the change log.
+- **A problem ticket** has `found_by` (`test`, `review`, `full_gate`,
+  `our_cloud`, `customer`) and `caused_by`: a ticket id, `repo#number`,
+  `original` (it was always there) or `unknown`. A guess is worse than
+  `unknown`. It describes the change, never the agent: no figures per agent or
+  session. A confidential fault says `unknown` until its fix is live.
+- **`cause`**, at closing: `missed_case`, `side_effect`, `not_tested_at_scale`,
+  `fragile_test` (timing, order or a shared resource; the product is fine),
+  `config_or_deploy`, `dependency`, `unknown`. `missed_case` will be the biggest
+  group, so let the title name the case: deletes waiting, an empty value, a
+  list, a link, many segments, size.
+- **`closed_as`**: `done` when completed; archiving takes `overtaken`,
+  `duplicate` or `dropped`, or nothing (not stated).
+
+The words are checked in code only, so changing one needs no schema change.
+
 ```sh
 uv run company-ai load-todos --seed
 uv run company-ai dashboard            # http://localhost:8770/#/now
