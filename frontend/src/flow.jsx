@@ -1,4 +1,4 @@
-// The R&D flow page (docs/46): one read-only screen. Every number comes from
+// The R&D flow, a tab on the R&D page (docs/46): one read-only screen. Every number comes from
 // /api/flow; this file only words and lays them out.
 import React, { useState } from "react";
 import { api } from "./api.js";
