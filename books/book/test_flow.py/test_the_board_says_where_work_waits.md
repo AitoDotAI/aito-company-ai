@@ -3,13 +3,19 @@
   120.0 h | Approve the drill | On Saturday? | asks: core-a
   7.0 h | Pick a name | no question written | asks: website
 
-# 2. where work waits
+# 2. the inventory: open tickets by stage, and the reason each is held
 
-  operator: 2, oldest 120.0 h, ['Approve the drill', 'Pick a name']
-  machine: 1, oldest None h, ['Fragile']
-  not stated: 1, oldest 24.0 h, ['Blocked, no reason']
-  review: 1, oldest 480.0 h, ['Old review']
-  unpicked: 1, oldest 24.0 h, ['Nobody on it']
+  taken: 1, oldest 24.0 h
+    in_work: 1, oldest 24.0 h, ['In work']
+  assigned: 2, oldest 24.0 h
+    machine: 1, oldest None h, ['Fragile']
+    not stated: 1, oldest 24.0 h, ['Blocked, no reason']
+  review: 2, oldest 480.0 h
+    operator: 1, oldest 120.0 h, ['Approve the drill']
+    review: 1, oldest 480.0 h, ['Old review']
+  not_taken: 2, oldest 24.0 h
+    operator: 1, oldest 7.0 h, ['Pick a name']
+    unpicked: 1, oldest 24.0 h, ['Nobody on it']
 
 # 3. problems
 

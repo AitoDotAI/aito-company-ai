@@ -1091,6 +1091,13 @@ svg.tt-edges path.hot { stroke:var(--ink); stroke-width:2.5; }
 .flow-cols { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:20px; }
 @media (max-width:880px){ .flow-cols{ grid-template-columns:minmax(0,1fr); } }
 .flow-note { font-size:12.5px; color:var(--ink-dim); margin:6px 0 12px; }
+.flow-lead { font-size:34px; font-weight:600; line-height:1.1; margin-top:4px; }
+.flow-weeks { width:100%; border-collapse:collapse; font-size:12.5px; }
+.flow-weeks th { font-weight:400; color:var(--ink-dim); }
+.flow-weeks td { font-family:'JetBrains Mono',monospace; }
+.flow-weeks th, .flow-weeks td { text-align:right; padding:5px 2px; border-bottom:1px solid var(--line); }
+.flow-weeks :is(th,td):first-child { text-align:left; }
+.flow-stage { font-size:12.5px; font-weight:600; margin:12px 0 2px; }
 .flow-list { list-style:none; margin:0 0 8px; padding:0; }
 .flow-ticket { border-bottom:1px solid var(--line); }
 .flow-ticket > button, .flow-reason { width:100%; background:none; border:0; color:inherit; font:inherit;

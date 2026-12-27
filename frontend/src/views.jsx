@@ -3119,7 +3119,7 @@ export const VIEWS = {
            data: [{ table: "todos", where: { area: "operations" }, label: "operations todos" }],
            docsArea: "operations",
            render: () => <Block title="By priority" ptype="action-pipeline"><AreaAction area="operations" lens="pipeline" /></Block> },
-  rnd:   { title: "R&D", desc: "Product workstreams by priority, and where the work waits.",
+  rnd:   { title: "R&D", desc: "Product work by priority, and how it flows.",
            prims: ["action-pipeline"],
            data: [{ table: "todos", where: { area: "rnd" }, label: "R&D todos" }],
            docsArea: "rnd",
