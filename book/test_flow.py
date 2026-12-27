@@ -2,11 +2,13 @@
 number on it can be checked by hand."""
 
 import json
+import logging
 
 import booktest as bt
 
 from book.test_ticket_reasons import _fresh
 from company_ai import flow, log
+from company_ai.aito import AitoError
 
 NOW = "2026-12-25T12:00:00+00:00"
 
@@ -192,3 +194,40 @@ def test_claiming_a_routed_ticket_is_logged_once(t: bt.TestCaseRun) -> None:
     log.claim_todo(client, todo, "core-a")
     t.tln(f"still held after a status change, claimed again: claims logged {claims()}")
     assert claims() == 1
+
+
+def test_a_claim_is_answered_when_the_log_fails(t: bt.TestCaseRun) -> None:
+    """The ticket is already the agent's, so trouble with the log must not turn
+    the claim into an error. Unread, the claim is logged anyway: a second row
+    changes no time, a missing one loses the start."""
+    client = _fresh()
+    warned: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda r: warned.append(r.getMessage())
+    logger = logging.getLogger("company_ai.log")
+    logger.addHandler(handler)
+    real = {"query": client.query, "upload_batch": client.upload_batch}
+
+    def failing(name: str):
+        def call(*args, **kwargs):
+            if "changelog" in str(args[0]):
+                raise AitoError(f"changelog {name} refused")
+            return real[name](*args, **kwargs)
+        return call
+    try:
+        for what, broken in (("log can't be read", ["query"]), ("log can't be read or written", ["query", "upload_batch"])):
+            todo = log.add_todo(client, "rnd", f"Routed, {what}", 2, owner="core-a", role="core")["todo_id"]
+            for name in broken:
+                setattr(client, name, failing(name))
+            answer = log.claim_todo(client, todo, "core-a")
+            for name in broken:
+                setattr(client, name, real[name])
+            n = client.query({"from": "changelog", "where": {"$and": [
+                {"entity_id": todo}, {"action": "claimed"}]}, "limit": 0})["total"]
+            t.tln(f"{what}: claimed {answer['claimed']}, already_mine {answer['already_mine']}, claims logged {n}")
+            for w in warned:
+                t.tln(f"  warning: {w.replace(todo, '<todo>')}")
+            assert (answer["claimed"], n, len(warned)) == (True, int(len(broken) == 1), len(broken))
+            warned.clear()
+    finally:
+        logger.removeHandler(handler)

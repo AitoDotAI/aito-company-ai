@@ -4,18 +4,23 @@ Validation is the same loud kind the loaders use; a logged touch is
 immediately queryable, which the round-trip booktest proves.
 """
 
+import logging
 import re
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+import requests
+
 from . import changelog, facts, schema, search
-from .aito import AitoClient, read_all
+from .aito import AitoClient, AitoError, read_all
 from .loaders import (TODO_REASON_COLUMNS, deal_search_columns, parse_channel_row, parse_deal_row, parse_event_row,
                       parse_experiment_row, parse_material_row,
                       parse_post_row, parse_rolodex_row, parse_routine_row,
                       parse_session_row, parse_todo_row, parse_touch_row)
 from .queries import bucket_days_since
+
+_LOG = logging.getLogger(__name__)
 
 
 def _stamp(prefix: str) -> str:
@@ -872,6 +877,24 @@ def _todo(client: AitoClient, todo_id: str) -> dict:
     return hits[0]
 
 
+def _log_start(client: AitoClient, todo_id: str, agent: str) -> None:
+    """Log the claim of a ticket that already had this owner, once: for a routed
+    ticket this is when the work starts (docs/46). The ticket is the agent's
+    whatever the log says, so trouble with the log is a warning, not a failed
+    claim. If the log can't be read, the claim is logged anyway: a second row
+    changes no time, a missing one loses the start."""
+    from . import flow
+    try:
+        if flow.is_taken(client, todo_id):
+            return
+    except (AitoError, requests.RequestException) as e:
+        _LOG.warning("claim of %s: cannot read its log, logging the claim anyway: %s", todo_id, e)
+    try:
+        changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}", detail={"by": agent})
+    except (AitoError, requests.RequestException) as e:
+        _LOG.warning("claim of %s by %s is not in the log: %s", todo_id, agent, e)
+
+
 def claim_todo(client: AitoClient, todo_id: str, agent: str) -> dict:
     """Eagerly claim a todo for `agent` (its `owner`). **Fails (`ClaimTaken`) if
     another agent already owns it.** Idempotent if you already own it. Sets only
@@ -895,11 +918,8 @@ def claim_todo(client: AitoClient, todo_id: str, agent: str) -> dict:
 
     _, row = _write_todo(client, todo_id, build)       # version-checked: a conditional claim
     if already["mine"]:
-        # a ticket routed to the agent already has its owner: this claim is when
-        # the work starts, so it is logged, once (docs/46)
-        from . import flow
-        if row["status"] not in ("review", *schema.TERMINAL_STATUSES) and not flow.is_taken(client, todo_id):
-            changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}", detail={"by": agent})
+        if row["status"] not in ("review", *schema.TERMINAL_STATUSES):
+            _log_start(client, todo_id, agent)
         return {"todo_id": todo_id, "owner": agent, "claimed": True, "already_mine": True}
     changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}",
                      detail={"by": agent})
