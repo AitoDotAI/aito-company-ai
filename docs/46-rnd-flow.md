@@ -1,7 +1,9 @@
 # R&D flow: where work waits
 
 One read-only screen over the R&D tickets, for the person who decides and for
-the agents. `GET /api/flow`, MCP `flow_board`, view "R&D flow". The words
+the agents. `GET /api/flow`, MCP `flow_board`, and the
+Flow tab on the R&D page (`#/rnd/flow`; the older `#/flow` still opens it). The
+public demo doesn't show the tab: its data has no wait reasons. The words
 themselves (why a ticket waits, what caused a problem) are in
 `docs/12-todos-and-now.md`.
 

@@ -15,7 +15,7 @@ const PUBLIC_DEMO_HIDDEN = new Set(["mywork", "data", "admin"]);
 
 const NAV = [
   { group: "NOW", items: [["now", "Today"], ["overview", "Overview"], ["mywork", "My work"], ["chat", "Chat"], ["routines", "Routines"]] },
-  { group: "WORK", items: [["sales", "Sales"], ["marketing", "Marketing"], ["events", "Events"], ["ops", "Operations"], ["rnd", "R&D"], ["flow", "R&D flow"], ["exp", "Learning"]] },
+  { group: "WORK", items: [["sales", "Sales"], ["marketing", "Marketing"], ["events", "Events"], ["ops", "Operations"], ["rnd", "R&D"], ["exp", "Learning"]] },
   { group: "KNOWLEDGE", items: [["graph", "Knowledge graph"], ["techtree", "Tech tree"], ["search", "Search"], ["activity", "Activity"], ["documents", "Documents"]] },
   { group: "ANALYTICS", items: [["analytics", "Metrics"], ["web", "Web"], ["decisions", "Decisions"], ["data", "Data"]] },
   { group: "ADMIN", items: [["admin", "Admin"]] },
@@ -26,7 +26,8 @@ const NAV = [
 // no single tab crowds a phone), or falls back to one implicit "Overview" tab.
 // A "Data" tab (the raw rows behind the view) is appended when the view declares
 // `data` specs. Remounts per route (the parent's key={route}), so the active tab
-// resets on navigation. With a single tab, the strip is hidden.
+// resets on navigation; a param naming a tab ("#/rnd/flow") opens that tab.
+// With a single tab, the strip is hidden.
 export function TabbedView({ view, param }) {
   const base = view.tabs || [{ id: "overview", label: "Overview", render: () => view.render(param) }];
   // an area view gets a Documents tab (docs/25) filtered to its area — the
@@ -40,7 +41,7 @@ export function TabbedView({ view, param }) {
   // a public-demo visitor gets no tab that can only answer 403: the Data sheets
   // and any tab marked operatorOnly read operator-only routes (docs/33)
   const tabs = publicDemo() ? all.filter((t) => t.id !== "data" && !t.operatorOnly) : all;
-  const [tab, setTab] = useState(tabs[0].id);
+  const [tab, setTab] = useState(() => (tabs.find((t) => t.id === param) || tabs[0]).id);
   if (tabs.length === 1) return tabs[0].render();
   const active = tabs.find((t) => t.id === tab) || tabs[0];
   return (
@@ -66,6 +67,9 @@ function useHashRoute(fallback) {
   }, []);
   return [route, (r) => { window.location.hash = "/" + r; }];
 }
+
+// Views that moved into a tab: their old links still open.
+const MOVED = { flow: "rnd/flow" };
 
 const isPhone = () => typeof window !== "undefined" && window.innerWidth <= 720;
 
@@ -101,7 +105,7 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(
     () => isBare() || localStorage.getItem("nav-collapsed") === "true");
   useEffect(() => { localStorage.setItem("nav-collapsed", navCollapsed ? "true" : "false"); }, [navCollapsed]);
-  const [viewKey, ...restSeg] = route.split("/");   // "documents/dc1" → key + param
+  const [viewKey, ...restSeg] = (MOVED[route] || route).split("/");   // "documents/dc1" → key + param
   const param = restSeg.join("/") || null;
   const view = VIEWS[viewKey] || VIEWS.now;
   const navTo = (id) => { go(id); setNavOpen(false); };
