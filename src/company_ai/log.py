@@ -694,7 +694,8 @@ def add_todo(
     client.upload_batch("todos", [row])
     _after_insert("todo", row["todo_id"], lambda: changelog.record(
         client, "todo", row["todo_id"], "created", f"todo: {title} ({area})",
-        detail={"status": status, **_wait_moved({}, row)}))
+        # an owner set at filing is the ticket being taken (docs/46)
+        detail={"status": status, **({"owner": owner} if owner else {}), **_wait_moved({}, row)}))
     return row
 
 

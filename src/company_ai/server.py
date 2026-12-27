@@ -926,9 +926,12 @@ def waiting_list(reason: str = "operator", area: str | None = None) -> dict:
 
 @mcp.tool()
 def flow_board(area: str = "rnd") -> dict:
-    """The R&D flow page's numbers (docs/46): what waits for the operator with
-    the questions, where open work waits and for how long, problems by cause
-    with the sample size, and how fast tickets closed this week. Read-only."""
+    """The R&D flow page's numbers (docs/46). `lead` is the key figure: hours from
+    an agent taking a ticket to completing it (handed to review, or done), last
+    7 days; `weeks` the same week by week with the inventory (taken, not
+    completed) at each end. `inventory` splits the open tickets by stage and by
+    the reason each is held. Then what waits for the operator with the
+    questions, problems by cause, and time per status. Read-only."""
     from . import flow
     return flow.board(_client(), area).derived
 

@@ -6,7 +6,7 @@ import json
 import booktest as bt
 
 from book.test_ticket_reasons import _fresh
-from company_ai import flow
+from company_ai import flow, log
 
 NOW = "2026-12-25T12:00:00+00:00"
 
@@ -51,6 +51,13 @@ def _example(client) -> None:
     ])
 
 
+def _show_inventory(t: bt.TestCaseRun, inventory: list[dict]) -> None:
+    for g in inventory:
+        t.tln(f"  {g['stage']}: {g['count']}, oldest {g['oldest_hours']} h")
+        for r in g["reasons"]:
+            t.tln(f"    {r['reason']}: {r['count']}, oldest {r['oldest_hours']} h, {[x['title'] for x in r['tickets']]}")
+
+
 def test_the_board_says_where_work_waits(t: bt.TestCaseRun) -> None:
     client = _fresh()
     _example(client)
@@ -61,12 +68,12 @@ def test_the_board_says_where_work_waits(t: bt.TestCaseRun) -> None:
         t.tln(f"  {x['hours']} h | {x['title']} | {x['question']} | asks: {x['asks']}")
     assert [x["hours"] for x in d["operator"]["tickets"]] == [120.0, 7.0]
 
-    t.h1("2. where work waits")
-    for r in d["reasons"]:
-        t.tln(f"  {r['reason']}: {r['count']}, oldest {r['oldest_hours']} h, {[x['title'] for x in r['tickets']]}")
-    assert {r["reason"]: (r["count"], r["oldest_hours"]) for r in d["reasons"]} == {
-        "operator": (2, 120.0), "review": (1, 480.0), "unpicked": (1, 24.0), "not stated": (1, 24.0),
-        "machine": (1, None)}
+    t.h1("2. the inventory: open tickets by stage, and the reason each is held")
+    _show_inventory(t, d["inventory"])
+    assert {(g["stage"], r["reason"]): (r["count"], r["oldest_hours"]) for g in d["inventory"] for r in g["reasons"]} == {
+        ("taken", "in_work"): (1, 24.0), ("taken", "not stated"): (1, None), ("taken", "machine"): (1, None),
+        ("review", "operator"): (1, 120.0), ("review", "review"): (1, 480.0),
+        ("not_taken", "operator"): (1, 7.0), ("not_taken", "unpicked"): (1, 24.0)}
 
     t.h1("3. problems")
     t.tln(f"  {json.dumps(d['problems'])}")
@@ -90,7 +97,7 @@ def test_an_empty_board_and_no_figures_per_agent(t: bt.TestCaseRun) -> None:
     t.h1("a session's name appears only as the place to answer")
     _example(client)
     d = flow.board(client, "rnd", now=NOW).derived
-    for g in (d["operator"], *d["reasons"]):
+    for g in (d["operator"], *(r for stage in d["inventory"] for r in stage["reasons"])):
         for x in g["tickets"]:
             x.pop("asks", None)      # the operator group is in both places
     t.tln(f"named anywhere else: {'core-a' in json.dumps(d) or 'core-b' in json.dumps(d)}")
@@ -100,3 +107,53 @@ def test_an_empty_board_and_no_figures_per_agent(t: bt.TestCaseRun) -> None:
         t.tln("unknown area: accepted (WRONG)")
     except ValueError as e:
         t.tln(f"unknown area: refused: {e}")
+
+
+def test_taken_to_completed_and_the_inventory(t: bt.TestCaseRun) -> None:
+    """The key figure: hours from an agent taking a ticket (claimed, made its
+    owner, or set to prog) to completing it (handed to review, or done). What
+    is taken and not completed is the inventory."""
+    client = _fresh()
+    ready = ("created", {"status": "ready"})
+    _board(client, [
+        {"id": "a", "title": "Six hours", "status": "done", "owner": "core-a", "log": [
+            ("10T12", *ready), ("20T12", "claimed", {"by": "core-a"}), ("20T18", "updated", {"status": "review"}), ("22T12", "done", {"status": "done"})]},
+        {"id": "b", "title": "Filed by its owner, ten hours", "status": "done", "owner": "core-a", "log": [
+            ("21T00", "created", {"status": "ready", "owner": "core-a"}), ("21T02", "updated", {"status": "prog"}), ("21T10", "done", {"status": "done"})]},
+        {"id": "c", "title": "Let go, then two hours", "status": "review", "owner": "core-b", "log": [
+            ("20T00", *ready), ("22T00", "claimed", {"by": "core-a"}), ("22T05", "updated", {"owner": None}),
+            ("23T00", "claimed", {"by": "core-b"}), ("23T02", "updated", {"status": "review"})]},
+        {"id": "d", "title": "In work a day", "status": "prog", "owner": "core-a", "log": [
+            ("23T12", *ready), ("24T12", "claimed", {"by": "core-a"}), ("24T13", "updated", {"status": "prog"})]},
+        {"id": "e", "title": "Owner never logged", "status": "ready", "owner": "core-a", "log": [("02T12", *ready)]},
+        {"id": "f", "title": "Taken, waits for a machine", "status": "ready", "owner": "core-b", "waiting_for": "machine", "log": [
+            ("23T10", *ready), ("23T12", "claimed", {"by": "core-b"}), ("24T12", "updated", {"waiting_for": "machine", "waiting_for_from": None})]},
+        {"id": "g", "title": "Sent back from review", "status": "prog", "owner": "core-b", "log": [
+            ("11T12", *ready), ("12T00", "claimed", {"by": "core-b"}), ("12T08", "updated", {"status": "review"}), ("24T00", "updated", {"status": "prog"})]},
+        {"id": "h", "title": "Free", "status": "ready", "log": [("24T12", *ready)]},
+        {"id": "i", "title": "Completed, never taken in the log", "status": "review", "log": [
+            ("19T12", *ready), ("19T13", "updated", {"status": "review"})]},
+    ])
+    d = flow.board(client, "rnd", now=NOW).derived
+
+    t.h1("taken to completed, the last 7 days")
+    t.tln(f"  {json.dumps(d['lead'])}")
+    assert d["lead"] == {"days": 7, "n": 3, "median_hours": 6.0, "p25_hours": 4.0, "p75_hours": 8.0,
+                         "untimed": 1}
+
+    t.h1("week by week: into the inventory, completed, the median, what was left at the end")
+    for w in d["weeks"]:
+        t.tln(f"  to {w['to']}: in {w['taken']}, completed {w['completed']}, median {w['median_hours']} h, inventory {w['inventory']}")
+    assert [w["inventory"] for w in d["weeks"][-2:]] == [1, 4]
+    assert [(w["taken"], w["completed"], w["median_hours"]) for w in d["weeks"][-2:]] == [(1, 1, 8.0), (7, 3, 6.0)]
+
+    t.h1("the inventory now, and what holds it")
+    _show_inventory(t, d["inventory"])
+    taken = d["inventory"][0]
+    assert (taken["stage"], taken["count"], taken["count"]) == ("taken", 4, d["weeks"][-1]["inventory"])
+
+    t.h1("a ticket filed with an owner says so in the log")
+    todo = log.add_todo(client, "rnd", "Filed and taken", 2, owner="core-a", role="core")
+    row = client.query({"from": "changelog", "where": {"$and": [
+        {"entity_id": todo["todo_id"]}, {"action": "created"}]}, "limit": 1})["hits"][0]
+    t.tln(f"  {json.loads(row['detail'])}")
