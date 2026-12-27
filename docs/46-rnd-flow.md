@@ -13,19 +13,24 @@ The key figure is **taken to completed** (Antti, 27.12.2026), then the inventory
 and the reasons that keep tickets in it.
 
 1. **Taken to completed.** Hours from an agent taking a ticket to completing it.
-   *Taken*: claimed, given an owner, or set to `prog`, whichever comes first.
-   *Completed*: handed to `review`, or `done`; what happens in review is not the
-   agent's time. The median of the last 7 days with the middle half and the week
-   before, then week by week: taken, completed, the median, and the inventory at
+   *Taken*: claimed, or set to `prog`, whichever comes first. An owner set in any
+   other way starts nothing: the ticket was routed to an agent and waits in its
+   queue. *Completed*: handed to `review`, or `done`; what happens in review is
+   not the agent's time. The median of the last 7 days with the middle half, then
+   week by week: of the tickets taken, how many were completed within 7 days
+   (empty for the running week), the completed, the median, and the inventory at
    the end. A ticket sent back from review, or let go and taken again, starts a
-   new span, so it can be completed twice. A median of completed tickets says
-   nothing about those still held: that is what the inventory is for.
-2. **Inventory.** The open tickets in three stages: *taken, not completed* (the
-   agents' inventory, the number in the weekly table), *in review*, *not taken*.
-   Each is split by the reason that holds it (`waiting_for`, or the status when
-   that says it), with the oldest beside the count. "No reason given" is a taken
-   ticket that is neither in work nor says what it waits for. A taken ticket is
-   timed from when it was taken, a stated wait from when it was stated.
+   new span when it is next claimed or set to `prog`, so it can be completed
+   twice. The median says nothing about tickets still held: the 7-day count and
+   the inventory do. Tickets taken under 2 minutes before they were completed are
+   counted beside it, because they were probably claimed afterwards.
+2. **Inventory.** The open tickets in four stages: *taken, not completed* (the
+   agents' inventory, the number in the weekly table), *assigned, not started*,
+   *in review*, *not taken*. Each is split by the reason that holds it
+   (`waiting_for`, or the status when that says it), with the oldest beside the
+   count. "No reason given" is neither in work nor says what it waits for. A
+   taken ticket is timed from when it was taken, an assigned one from when it got
+   its owner, a stated wait from when it was stated.
 3. **Waits for the operator.** Tickets with `waiting_for: operator`, longest
    first: the question, how long it has waited, and who asks: the session that
    holds the ticket, else its lane. That is an address, not a figure.
@@ -43,10 +48,9 @@ counts as `ready`, or as what it is today if it never moved. When the log's last
 status isn't the ticket's own, its current wait has no time (`?`), and a closed
 one is left out of the speed and counted beside it.
 
-A ticket filed with an owner already set didn't log that owner before
-27.12.2026, so its start is unknown (`?`), and if completed it is counted as
-"no start in the log". Past weeks' inventory is counted back from today's rows
-with the logged moves, which keeps such tickets in every week.
+Until 27.12.2026 an agent's claim of a ticket it already owned was not logged, so
+such a ticket shows as assigned until it is set to `prog`. Past weeks' inventory
+is counted back from today's rows with the logged moves.
 
 Sessions on older code leave gaps. The page says so until someone records the day
 from which every session writes the full history:

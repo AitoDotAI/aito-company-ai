@@ -679,9 +679,11 @@ What waits for `reason`, longest wait first, with the questions for
 params: ['area']
 required: []
 The R&D flow page's numbers (docs/46). `lead` is the key figure: hours from
-    an agent taking a ticket to completing it (handed to review, or done), last
-    7 days; `weeks` the same week by week with the inventory (taken, not
-    completed) at each end. `inventory` splits the open tickets by stage and by
+    an agent taking a ticket (claimed, or set to prog) to completing it (handed
+    to review, or done), last 7 days; `weeks` the same week by week, with how
+    many of the week's taken tickets were completed within 7 days and the
+    inventory (taken, not completed) at each end. `inventory` splits the open
+    tickets by stage (taken, assigned but not started, review, not taken) and by
     the reason each is held. Then what waits for the operator with the
     questions, problems by cause, and time per status. Read-only.
 

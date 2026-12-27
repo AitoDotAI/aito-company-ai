@@ -5,10 +5,11 @@
 
 # 2. the inventory: open tickets by stage, and the reason each is held
 
-  taken: 3, oldest 24.0 h
+  taken: 1, oldest 24.0 h
     in_work: 1, oldest 24.0 h, ['In work']
+  assigned: 2, oldest 24.0 h
     machine: 1, oldest None h, ['Fragile']
-    not stated: 1, oldest None h, ['Blocked, no reason']
+    not stated: 1, oldest 24.0 h, ['Blocked, no reason']
   review: 2, oldest 480.0 h
     operator: 1, oldest 120.0 h, ['Approve the drill']
     review: 1, oldest 480.0 h, ['Old review']

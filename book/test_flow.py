@@ -18,7 +18,7 @@ def _board(client, tickets: list[dict]) -> None:
         events = x.pop("log")
         rows.append({"todo_id": f"td-{x.pop('id')}", "area": "rnd", "priority": 2, "prep_status": "ready",
                      "rev": "rv-0", "revs": "rv-0", **x})
-        log += [{"change_id": f"chg-{i:02}-{n}", "at": f"2026-12-{at}:00:00+00:00", "entity": "todo",
+        log += [{"change_id": f"chg-{i:02}-{n}", "at": f"2026-12-{at}{':00' if len(at) == 5 else ''}:00+00:00", "entity": "todo",
                  "entity_id": rows[-1]["todo_id"], "action": action,
                  "summary": f"updated: {rows[-1]['title']} ({', '.join(sorted(detail or {}))})",
                  "detail": json.dumps(detail) if detail else None}
@@ -71,7 +71,8 @@ def test_the_board_says_where_work_waits(t: bt.TestCaseRun) -> None:
     t.h1("2. the inventory: open tickets by stage, and the reason each is held")
     _show_inventory(t, d["inventory"])
     assert {(g["stage"], r["reason"]): (r["count"], r["oldest_hours"]) for g in d["inventory"] for r in g["reasons"]} == {
-        ("taken", "in_work"): (1, 24.0), ("taken", "not stated"): (1, None), ("taken", "machine"): (1, None),
+        ("taken", "in_work"): (1, 24.0),
+        ("assigned", "not stated"): (1, 24.0), ("assigned", "machine"): (1, None),
         ("review", "operator"): (1, 120.0), ("review", "review"): (1, 480.0),
         ("not_taken", "operator"): (1, 7.0), ("not_taken", "unpicked"): (1, 24.0)}
 
@@ -110,15 +111,16 @@ def test_an_empty_board_and_no_figures_per_agent(t: bt.TestCaseRun) -> None:
 
 
 def test_taken_to_completed_and_the_inventory(t: bt.TestCaseRun) -> None:
-    """The key figure: hours from an agent taking a ticket (claimed, made its
-    owner, or set to prog) to completing it (handed to review, or done). What
-    is taken and not completed is the inventory."""
+    """The key figure: hours from an agent taking a ticket (claimed, or set to
+    prog) to completing it (handed to review, or done). What is taken and not
+    completed is the inventory. A ticket routed to an agent waits in its queue:
+    assigned, not taken."""
     client = _fresh()
     ready = ("created", {"status": "ready"})
     _board(client, [
         {"id": "a", "title": "Six hours", "status": "done", "owner": "core-a", "log": [
             ("10T12", *ready), ("20T12", "claimed", {"by": "core-a"}), ("20T18", "updated", {"status": "review"}), ("22T12", "done", {"status": "done"})]},
-        {"id": "b", "title": "Filed by its owner, ten hours", "status": "done", "owner": "core-a", "log": [
+        {"id": "b", "title": "Filed to its owner, eight hours of work", "status": "done", "owner": "core-a", "log": [
             ("21T00", "created", {"status": "ready", "owner": "core-a"}), ("21T02", "updated", {"status": "prog"}), ("21T10", "done", {"status": "done"})]},
         {"id": "c", "title": "Let go, then two hours", "status": "review", "owner": "core-b", "log": [
             ("20T00", *ready), ("22T00", "claimed", {"by": "core-a"}), ("22T05", "updated", {"owner": None}),
@@ -126,6 +128,10 @@ def test_taken_to_completed_and_the_inventory(t: bt.TestCaseRun) -> None:
         {"id": "d", "title": "In work a day", "status": "prog", "owner": "core-a", "log": [
             ("23T12", *ready), ("24T12", "claimed", {"by": "core-a"}), ("24T13", "updated", {"status": "prog"})]},
         {"id": "e", "title": "Owner never logged", "status": "ready", "owner": "core-a", "log": [("02T12", *ready)]},
+        {"id": "k", "title": "Routed, not begun", "status": "ready", "owner": "core-b", "log": [
+            ("02T12", *ready), ("22T12", "updated", {"owner": "core-b"})]},
+        {"id": "q", "title": "Claimed a minute before the hand-over", "status": "review", "owner": "core-a", "log": [
+            ("20T12", *ready), ("24T10", "claimed", {"by": "core-a"}), ("24T10:01", "updated", {"status": "review"})]},
         {"id": "f", "title": "Taken, waits for a machine", "status": "ready", "owner": "core-b", "waiting_for": "machine", "log": [
             ("23T10", *ready), ("23T12", "claimed", {"by": "core-b"}), ("24T12", "updated", {"waiting_for": "machine", "waiting_for_from": None})]},
         {"id": "g", "title": "Sent back from review", "status": "prog", "owner": "core-b", "log": [
@@ -138,22 +144,51 @@ def test_taken_to_completed_and_the_inventory(t: bt.TestCaseRun) -> None:
 
     t.h1("taken to completed, the last 7 days")
     t.tln(f"  {json.dumps(d['lead'])}")
-    assert d["lead"] == {"days": 7, "n": 3, "median_hours": 6.0, "p25_hours": 4.0, "p75_hours": 8.0,
-                         "untimed": 1}
+    assert d["lead"] == {"days": 7, "n": 4, "median_hours": 4.0, "p25_hours": 1.5, "p75_hours": 6.5,
+                         "quick": 1, "untimed": 1}
 
     t.h1("week by week: into the inventory, completed, the median, what was left at the end")
     for w in d["weeks"]:
-        t.tln(f"  to {w['to']}: in {w['taken']}, completed {w['completed']}, median {w['median_hours']} h, inventory {w['inventory']}")
-    assert [w["inventory"] for w in d["weeks"][-2:]] == [1, 4]
-    assert [(w["taken"], w["completed"], w["median_hours"]) for w in d["weeks"][-2:]] == [(1, 1, 8.0), (7, 3, 6.0)]
+        t.tln(f"  to {w['to']}: in {w['taken']}, of them completed within 7 days {w['within_7_days']}, completed {w['completed']}, median {w['median_hours']} h, inventory {w['inventory']}")
+    assert [w["inventory"] for w in d["weeks"][-2:]] == [0, 3]
+    assert [(w["taken"], w["within_7_days"], w["completed"], w["median_hours"]) for w in d["weeks"][-2:]] == [
+        (1, 1, 1, 8.0), (8, None, 4, 4.0)]      # the running week's tickets haven't had their 7 days
 
     t.h1("the inventory now, and what holds it")
     _show_inventory(t, d["inventory"])
     taken = d["inventory"][0]
-    assert (taken["stage"], taken["count"], taken["count"]) == ("taken", 4, d["weeks"][-1]["inventory"])
+    assigned = d["inventory"][1]
+    assert (assigned["stage"], [(r["reason"], r["count"], r["oldest_hours"]) for r in assigned["reasons"]]) == (
+        "assigned", [("queued", 2, 552.0)])
+    assert (taken["stage"], taken["count"], taken["count"]) == ("taken", 3, d["weeks"][-1]["inventory"])
 
     t.h1("a ticket filed with an owner says so in the log")
     todo = log.add_todo(client, "rnd", "Filed and taken", 2, owner="core-a", role="core")
     row = client.query({"from": "changelog", "where": {"$and": [
         {"entity_id": todo["todo_id"]}, {"action": "created"}]}, "limit": 1})["hits"][0]
     t.tln(f"  {json.loads(row['detail'])}")
+
+
+def test_claiming_a_routed_ticket_is_logged_once(t: bt.TestCaseRun) -> None:
+    """claim_todo on a ticket the agent already owns wrote no log row, so the
+    start of work on a routed ticket was lost."""
+    client = _fresh()
+    todo = log.add_todo(client, "rnd", "Routed to core-a", 2, owner="core-a", role="core")["todo_id"]
+
+    def claims() -> int:
+        return client.query({"from": "changelog", "where": {"$and": [
+            {"entity_id": todo}, {"action": "claimed"}]}, "limit": 0})["total"]
+
+    def stage() -> str:
+        return next(g["stage"] for g in flow.board(client, "rnd").derived["inventory"] if g["count"])
+    t.tln(f"filed with an owner: {stage()}, claims logged {claims()}")
+    first = log.claim_todo(client, todo, "core-a")
+    t.tln(f"claimed by its owner: {stage()}, claims logged {claims()}, already_mine {first.get('already_mine')}")
+    assert (stage(), claims()) == ("taken", 1)
+    log.claim_todo(client, todo, "core-a")
+    t.tln(f"claimed again: claims logged {claims()}")
+    assert claims() == 1
+    log.update_todo(client, todo, {"status": "blocked"})
+    log.claim_todo(client, todo, "core-a")
+    t.tln(f"still held after a status change, claimed again: claims logged {claims()}")
+    assert claims() == 1

@@ -694,7 +694,7 @@ def add_todo(
     client.upload_batch("todos", [row])
     _after_insert("todo", row["todo_id"], lambda: changelog.record(
         client, "todo", row["todo_id"], "created", f"todo: {title} ({area})",
-        # an owner set at filing is the ticket being taken (docs/46)
+        # an owner set at filing puts it in that agent's queue (docs/46)
         detail={"status": status, **({"owner": owner} if owner else {}), **_wait_moved({}, row)}))
     return row
 
@@ -893,8 +893,13 @@ def claim_todo(client: AitoClient, todo_id: str, agent: str) -> dict:
         already["mine"] = current == agent
         return {"owner": agent}
 
-    _write_todo(client, todo_id, build)       # version-checked: a conditional claim
+    _, row = _write_todo(client, todo_id, build)       # version-checked: a conditional claim
     if already["mine"]:
+        # a ticket routed to the agent already has its owner: this claim is when
+        # the work starts, so it is logged, once (docs/46)
+        from . import flow
+        if row["status"] not in ("review", *schema.TERMINAL_STATUSES) and not flow.is_taken(client, todo_id):
+            changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}", detail={"by": agent})
         return {"todo_id": todo_id, "owner": agent, "claimed": True, "already_mine": True}
     changelog.record(client, "todo", todo_id, "claimed", f"claimed by {agent}",
                      detail={"by": agent})

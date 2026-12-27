@@ -8,8 +8,9 @@ const WORDS = {
   operator: "the operator", other_ticket: "another ticket", other_lane: "another lane",
   test_run: "a running test", machine: "a machine", condition: "a date or event",
   unpicked: "not picked up", prog: "in work", in_work: "in work", review: "waits for review",
+  queued: "in an agent's queue",
 };
-const STAGES = { taken: "Taken, not completed", review: "In review", not_taken: "Not taken" };
+const STAGES = { taken: "Taken, not completed", assigned: "Assigned, not started", review: "In review", not_taken: "Not taken" };
 const word = (w) => WORDS[w] || w.replaceAll("_", " ");
 
 export function howLong(hours) {
@@ -30,7 +31,6 @@ const day = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { d
 
 // The key figure (docs/46): from an agent taking a ticket to completing it.
 function Lead({ lead: l, weeks }) {
-  const before = weeks.length > 1 ? weeks[weeks.length - 2].median_hours : null;
   return (
     <Block title="Taken to completed" note="handed to review, or done">
       {l.n ? (
@@ -39,16 +39,16 @@ function Lead({ lead: l, weeks }) {
           <p className="flow-note">
             Median of {l.n} tickets completed in {l.days} days
             {l.p25_hours != null && `; the middle half took ${took(l.p25_hours)} to ${took(l.p75_hours)}`}.
-            {before != null && ` The week before: ${took(before)}.`}
           </p>
         </>
       ) : <p className="flow-note">No ticket was completed in {l.days} days.</p>}
+      {l.quick > 0 && <p className="flow-note">{l.quick} of them were taken under 2 minutes before, so probably claimed afterwards.</p>}
       {l.untimed > 0 && <p className="flow-note">{l.untimed} more were completed with no start in the log.</p>}
       {weeks.length > 0 && (
         <table className="flow-weeks">
-          <thead><tr><th>week to</th><th>taken</th><th>completed</th><th>median</th><th>inventory</th></tr></thead>
+          <thead><tr><th>week to</th><th title="of the tickets taken that week">done in 7 d</th><th>completed</th><th>median</th><th>inventory</th></tr></thead>
           <tbody>{[...weeks].reverse().map((w) => (
-            <tr key={w.to}><td>{day(w.to)}</td><td>{w.taken}</td><td>{w.completed}</td>
+            <tr key={w.to}><td>{day(w.to)}</td><td>{w.within_7_days ?? "–"} of {w.taken}</td><td>{w.completed}</td>
               <td>{took(w.median_hours)}</td><td>{w.inventory}</td></tr>
           ))}</tbody>
         </table>

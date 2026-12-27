@@ -9,12 +9,14 @@
   "median_hours": null,
   "p25_hours": null,
   "p75_hours": null,
+  "quick": 0,
   "untimed": 0
  },
  "weeks": [
   {
    "to": "2026-11-06",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -22,6 +24,7 @@
   {
    "to": "2026-11-13",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -29,6 +32,7 @@
   {
    "to": "2026-11-20",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -36,6 +40,7 @@
   {
    "to": "2026-11-27",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -43,6 +48,7 @@
   {
    "to": "2026-12-04",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -50,6 +56,7 @@
   {
    "to": "2026-12-11",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -57,6 +64,7 @@
   {
    "to": "2026-12-18",
    "taken": 0,
+   "within_7_days": 0,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -64,6 +72,7 @@
   {
    "to": "2026-12-25",
    "taken": 0,
+   "within_7_days": null,
    "completed": 0,
    "median_hours": null,
    "inventory": 0
@@ -72,6 +81,12 @@
  "inventory": [
   {
    "stage": "taken",
+   "count": 0,
+   "oldest_hours": null,
+   "reasons": []
+  },
+  {
+   "stage": "assigned",
    "count": 0,
    "oldest_hours": null,
    "reasons": []

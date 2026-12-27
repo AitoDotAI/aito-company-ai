@@ -14,6 +14,7 @@ from .todos import _OPEN, _fetch, Result, waiting, waits_for
 SHOWN = 10                    # rows per list; the rest is a number
 PROBLEM_DAYS, SPEED_DAYS = 30, 7
 WEEKS = 8
+QUICK_HOURS = 2 / 60
 COMPLETED = ("review", "done")   # an agent's work ends at the hand-over
 FEW_PROBLEMS = 20             # under this the page says it can't show a pattern
 REACHED = ("our_cloud", "customer")
@@ -29,15 +30,16 @@ def mark_log_complete(client: AitoClient, area: str, day: str) -> dict:
                             f"{area}: status history complete from {day}", detail={"from": day})
 
 
-def _status_moves(client: AitoClient, result: Result) -> dict[str, list[dict]]:
+def _status_moves(client: AitoClient, result: Result, todo_id: str | None = None) -> dict[str, list[dict]]:
     """Per todo, its logged status and owner events, oldest first. `summary`
     names the edited fields, so Aito leaves out the updates that touched
     neither. An event carries `owner` only when it set or cleared one."""
     select = ["change_id", "at", "entity_id", "action", "detail"]
+    about = [{"entity": "todo"}, *([{"entity_id": todo_id}] if todo_id else [])]
     rows = _fetch(client, result, "changelog", {"$and": [
-        {"entity": "todo"}, {"$or": [{"action": a} for a in ("created", "done", "archived", "claimed")]}]}, select=select)
+        *about, {"$or": [{"action": a} for a in ("created", "done", "archived", "claimed")]}]}, select=select)
     rows += _fetch(client, result, "changelog", {"$and": [
-        {"entity": "todo"}, {"action": "updated"},
+        *about, {"action": "updated"},
         {"$or": [{"summary": {"$match": f}} for f in ("status", "owner")]}]}, select=select)
     moves: dict[str, list[dict]] = {}
     for r in sorted(rows, key=lambda r: (r["at"], r["action"] != "created", r["change_id"])):
@@ -49,6 +51,7 @@ def _status_moves(client: AitoClient, result: Result) -> dict[str, list[dict]]:
                  {"owner": detail["owner"]} if "owner" in detail else {})
         if status or owner or r["action"] == "created":
             moves.setdefault(r["entity_id"], []).append({"at": r["at"], "created": r["action"] == "created",
+                                                         "claimed": r["action"] == "claimed",
                                                          "status": status, **owner})
     return moves
 
@@ -70,28 +73,41 @@ def _stays(todo: dict, moves: list[dict]) -> tuple[list[tuple], str | None]:
     return stays, (start if now == todo["status"] else None)
 
 
-def _held(status: str | None, owner: str | None) -> bool:
-    """In the inventory: an agent has it (owner set, or in work), not completed."""
-    return status not in (*COMPLETED, "archived") and (bool(owner) or status == "prog")
-
-
-def _spans(moves: list[dict]) -> tuple[list[tuple], str | None, list[str]]:
-    """When an agent held the ticket: (finished spans as (start, end, whether it
-    was completed), start of the open one, completions with no start logged). A
-    ticket sent back from review, or let go and taken again, starts a new span."""
-    spans, untimed, start, status, owner = [], [], None, None, None
+def _spans(moves: list[dict]) -> dict:
+    """When an agent had taken the ticket. Taken = claimed, or set to `prog`; an
+    owner set in any other way only puts it in that agent's queue. `done`: the
+    finished spans as (start, end, whether it was completed); `open`: the start
+    of the current one; `untimed`: completions with no start logged; `owned`:
+    when the present owner was set. A ticket sent back from review, or let go
+    and taken again, starts a new span."""
+    spans = {"done": [], "open": None, "untimed": [], "owned": moves[0]["at"] if moves and moves[0]["created"] else None}
+    status = owner = None
     for m in moves:
-        was, status, owner = status, m["status"] or status, m.get("owner", owner)
-        held = _held(status, owner)
+        was, status = status, m["status"] or status
+        before, owner = owner, m.get("owner", owner)
+        if owner != before:
+            spans["owned"] = m["at"]
+        ended = status in (*COMPLETED, "archived")
+        if m["claimed"] or status == "prog":
+            taken = not ended
+        elif ended or owner != before or (was == "prog" and not owner):
+            taken = False          # completed, let go, or routed to somebody else
+        else:
+            taken = spans["open"] is not None
         completed = status in COMPLETED and was not in (*COMPLETED, "archived")
-        if held and start is None:
-            start = m["at"]
-        elif not held and start is not None:
-            spans.append((start, m["at"], completed))
-            start = None
+        if taken and spans["open"] is None:
+            spans["open"] = m["at"]
+        elif not taken and spans["open"] is not None:
+            spans["done"].append((spans["open"], m["at"], completed))
+            spans["open"] = None
         elif completed and not m["created"]:
-            untimed.append(m["at"])
-    return spans, start, untimed
+            spans["untimed"].append(m["at"])
+    return spans
+
+
+def is_taken(client: AitoClient, todo_id: str) -> bool:
+    """Whether the log already shows an agent working on this ticket."""
+    return _spans(_status_moves(client, Result(), todo_id).get(todo_id, []))["open"] is not None
 
 
 def _hours(a: str, b: str) -> float:
@@ -102,26 +118,27 @@ def _median(hours: list[float]) -> float | None:
     return round(statistics.median(hours), 1) if hours else None
 
 
-def _lead(spans: dict[str, tuple], held_now: int, at: datetime) -> tuple[dict, list[dict]]:
+def _lead(spans: dict[str, dict], held_now: int, at: datetime) -> tuple[dict, list[dict]]:
     """(taken to completed over the last week, the weeks before it). A week's
     closing inventory is counted back from today's rows with the logged spans,
-    because some tickets have an owner whose start was never logged."""
-    done = [(end, _hours(start, end)) for finished, _, _ in spans.values() for start, end, ok in finished if ok]
-    starts = [s for finished, open_, _ in spans.values() for s in [*(x[0] for x in finished), open_] if s]
-    lasting = [(s, e) for finished, open_, _ in spans.values()
-               for s, e in [*((x[0], x[1]) for x in finished), *([(open_, None)] if open_ else [])]]
+    because some tickets are in work whose start was never logged."""
+    every = [x for s in spans.values() for x in (*s["done"], *([(s["open"], None, False)] if s["open"] else []))]
+    done = [(end, _hours(start, end)) for start, end, ok in every if ok]
 
     def when(iso: str) -> datetime:
         return datetime.fromisoformat(iso)
 
     def holding(t: datetime) -> int:
-        return sum(when(s) <= t and (e is None or when(e) > t) for s, e in lasting)
+        return sum(when(s) <= t and (e is None or when(e) > t) for s, e, _ in every)
     weeks = []
     for w in reversed(range(WEEKS)):
         to = at - timedelta(weeks=w)
         since = to - timedelta(weeks=1)
         hours = [h for end, h in done if since < when(end) <= to]
-        weeks.append({"to": to.date().isoformat(), "taken": sum(since < when(s) <= to for s in starts),
+        began = [x for x in every if since < when(x[0]) <= to]
+        weeks.append({"to": to.date().isoformat(), "taken": len(began),
+                      # a ticket taken this week hasn't had its 7 days yet
+                      "within_7_days": sum(ok and _hours(s, e) <= 7 * 24 for s, e, ok in began) if w else None,
                       "completed": len(hours), "median_hours": _median(hours),
                       "inventory": held_now + holding(to) - holding(at)})
     last = [h for end, h in done if at - timedelta(days=SPEED_DAYS) < when(end) <= at]
@@ -129,8 +146,10 @@ def _lead(spans: dict[str, tuple], held_now: int, at: datetime) -> tuple[dict, l
     return {"days": SPEED_DAYS, "n": len(last), "median_hours": _median(last),
             "p25_hours": None if low is None else round(low, 1),
             "p75_hours": None if high is None else round(high, 1),
+            # claimed just before the hand-over: probably claimed afterwards
+            "quick": sum(h < QUICK_HOURS for h in last),
             "untimed": sum(at - timedelta(days=SPEED_DAYS) < when(x) <= at
-                           for _, _, missing in spans.values() for x in missing)}, weeks
+                           for s in spans.values() for x in s["untimed"])}, weeks
 
 
 def board(client: AitoClient, area: str = "rnd", now: str | None = None) -> Result:
@@ -149,9 +168,17 @@ def board(client: AitoClient, area: str = "rnd", now: str | None = None) -> Resu
     spans = {r["todo_id"]: _spans(moves.get(r["todo_id"], [])) for r in rows}
     waits: dict[str, dict] = {}       # reason -> {todo_id: ticket}, longest wait first
 
+    def stage_of(r: dict) -> str:
+        if r["status"] == "review":
+            return "review"
+        if r["status"] == "prog" or (r.get("owner") and spans[r["todo_id"]]["open"]):
+            return "taken"
+        return "assigned" if r.get("owner") else "not_taken"
+
     def reason_of(r: dict) -> str:
         # open, not in work and unexplained is a gap to show
-        return waits_for(r) or ("in_work" if r["status"] == "prog" else "not stated")
+        return waits_for(r) or ("in_work" if r["status"] == "prog" else
+                                "queued" if stage_of(r) == "assigned" and r["status"] == "ready" else "not stated")
 
     def ticket(r: dict, stage: str, reason: str) -> dict:
         if reason in schema.WAITING_FOR:
@@ -159,20 +186,20 @@ def board(client: AitoClient, area: str = "rnd", now: str | None = None) -> Resu
                 waits[reason] = {x["todo_id"]: x for x in
                                  waiting(client, reason, area=area, now=at.isoformat()).derived["todos"]}
             return waits[reason][r["todo_id"]]
-        # a taken ticket is timed from when it was taken, the others from their status
-        since = spans[r["todo_id"]][1] if stage == "taken" else stays[r["todo_id"]][1]
+        # taken: from when it was taken; assigned: from when it got its owner; else from its status
+        span = spans[r["todo_id"]]
+        since = (span["open"] if stage == "taken" else span["owned"] if stage == "assigned" else
+                 stays[r["todo_id"]][1])
         return {"todo_id": r["todo_id"], "title": r["title"], "asks": r.get("owner") or r.get("role"),
                 "waiting_on": None, "since": since, "hours": round(ago(since), 1) if since else None}
 
     def oldest(items) -> float | None:
         return max((h for h in items if h is not None), default=None)
-    stages: dict[str, dict[str, list[dict]]] = {"taken": {}, "review": {}, "not_taken": {}}
+    stages: dict[str, dict[str, list[dict]]] = {"taken": {}, "assigned": {}, "review": {}, "not_taken": {}}
     for r in rows:
         if r["status"] in schema.TERMINAL_STATUSES:
             continue
-        stage = ("review" if r["status"] == "review" else
-                 "taken" if _held(r["status"], r.get("owner")) else "not_taken")
-        reason = reason_of(r)
+        stage, reason = stage_of(r), reason_of(r)
         stages[stage].setdefault(reason, []).append(ticket(r, stage, reason))
     inventory = []
     for stage, by_reason in stages.items():
