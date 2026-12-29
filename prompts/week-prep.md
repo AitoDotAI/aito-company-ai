@@ -43,5 +43,13 @@ This prompt runs in one of two modes (the routine's first line says which:
    - **Ship** — the post(s) to ship and the lever the scorer favours.
 3. Deliver it to the operator as next week's plan.
 
+**How to read the tickets.** `todos_area` holds the first tickets of each area
+with `shown` and `total`. Sales and marketing are the week's work. Operations
+and rnd are background: titles only, so name one only if it needs the operator.
+`for_operator` holds more tickets that are overdue or marked [AR], from every
+area: give the ones that matter this week a place in it. Never call a list complete
+when `total` is larger than `shown`. A read marked `left_out` wasn't sent: say
+what is missing instead of guessing it.
+
 Tone: calm, concrete, one screen. Honest about thin weeks. The plan is a
 proposal the operator edits, not a command.

@@ -29,13 +29,32 @@ builds the `(system, user)` messages (pure given its inputs); the LLM call is
 the only non-deterministic step, and it is injected so a booktest can run the
 whole pipeline with a fake composer (see `book/test_board.py`).
 
+### How much of the board it reads
+
+The plan is for the operator's week, mostly calls and distribution, so the board
+is not sent whole. (Until 29.12.2026 it was: 12.4 M characters on internal,
+which the model refused, and no plan was written.)
+
+| | tickets | text |
+|---|---|---|
+| sales, marketing | first 50 | cut at 1,000 characters |
+| operations, rnd | first 20 | title only |
+| `for_operator`: overdue or `[AR]`, every area, not shown above | first 20 | title only |
+
+The order is priority, then due date, then the oldest, and each list carries
+its `total`. All facts together are held under `board.MAX_FACT_CHARS`: past it
+the largest read is left out (`board.fit`). What was not shown is listed at the
+end of the draft by the code, so it is there whatever the model writes.
+
 ## Running it
 
 - **CLI / cron:** `board-run` (wraps `board.run("week-prep.md", mode="plan")`),
   driven by `ops/board-run.sh` and the `company-ai-weekplan` /
   `company-ai-weekprep` systemd timers.
 - Each run writes its output to `.briefs/` (gitignored) so a scheduled run is
-  readable. `prepare` mode writes a draft; `plan` mode the live plan.
+  readable. `prepare` mode writes a draft; `plan` mode the live plan. A run that
+  fails writes a note that starts with "FAILED" in the draft's place (beside it,
+  if a good draft of that day exists) and still exits with the error.
 
 The prompt lives in `prompts/week-prep.md`; the composer in
 `src/company_ai/board.py`. There is no dashboard trigger — week-prep is a
