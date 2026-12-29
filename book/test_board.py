@@ -9,11 +9,14 @@ loudly rather than failing silently.
 """
 
 import json
+import tempfile
 from datetime import date
+from pathlib import Path
+from unittest import mock
 
 import booktest as bt
 
-from company_ai import funnels, board, loaders
+from company_ai import funnels, board, loaders, schema
 from company_ai.aito import AitoClient
 from company_ai.config import SEED_DIR, Config
 from dataclasses import replace
@@ -147,3 +150,107 @@ def test_llm_provider_seam(t: bt.TestCaseRun) -> None:
                         llm_azure_api_version="2024-08-01-preview")
     routed = make_client(azure_cfg)
     t.tln(f"provider=azure -> {type(routed).__name__} url={routed.url}")
+
+
+def _big_board() -> list[dict]:
+    """Tickets the size of a real board on 29.12.2026: 2,450 open rnd tickets of
+    about 4,000 characters each, on top of the seed (td-20261229150350664989)."""
+    blank = {c: None for c in schema.TODOS["columns"]}
+    def row(i, area, title, priority=3, due=None, detail="x"):
+        return {**blank, "todo_id": f"td-big-{i:05}", "area": area, "title": title, "detail": detail,
+                "action_type": "ship", "status": "ready", "priority": priority, "due_date": due,
+                "prep_status": "ready"}
+    body = "The brief of this ticket, with its notes. " * 95
+    rows = [row(i, "rnd", f"rnd ticket {i}", 1 + i % 4, detail=body) for i in range(2450)]
+    rows += [row(3000 + i, "marketing", f"marketing ticket {i}", 2, "2026-06-20", body) for i in range(60)]
+    # priority 5: no area list would show them, only the operator's own list does
+    rows += [row(4000 + i, "rnd", f"[AR] question {i}", 5, detail=body) for i in range(22)]
+    rows += [row(3500 + i, "operations", f"operations ticket {i}", 1) for i in range(20)]
+    rows += [row(4100, "operations", "an overdue report", 5, "2026-06-01", body),
+             row(4101, "experiments", "[AR] an experiment to decide", 5, detail=body),
+             row(4102, "rnd", "a title with [AR] inside is not marked", 5, detail=body)]
+    return rows
+
+
+def test_week_prep_fits_a_big_board(t: bt.TestCaseRun) -> None:
+    client = _client()
+    _load_all(client)
+    rows = _big_board()
+    for i in range(0, len(rows), 250):
+        client.upload_batch("todos", rows[i:i + 250])
+    before = client.count("todos")
+
+    t.h1(f"{before} tickets, {sum(len(r['detail']) for r in rows) / 1e6:.1f} M characters of text")
+    llm = FakeLLM()
+    out = board.run("week-prep.md", "plan", client=client, llm=llm, as_of=AS_OF, save=False)
+    sent = len(llm.seen["system"]) + len(llm.seen["user"])
+    t.tln(f"the model is sent less than 320000 characters: {sent < 320_000}")
+    assert sent < 320_000, f"{sent} characters"
+
+    area = json.loads(llm.seen["user"].split("=== AITO FACTS ===\n", 1)[1])["todos_area"]
+    t.h1("what it is told about each area")
+    for name, a in area.items():
+        longest = max((len(x.get("detail") or "") for x in a["todos"]), default=0)
+        t.tln(f"{name}: {a['shown']} of {a['total']}, fields of the first: {sorted(a['todos'][0])}")
+        assert a["shown"] == len(a["todos"]) and longest <= 1040, (name, longest)
+
+    t.h1("rnd: by priority, then due date, then the oldest")
+    for x in area["rnd"]["todos"][:3]:
+        t.tln(f"p{x['priority']} {x['todo_id']} {x['title']}")
+    t.h1("for the operator, from every area: overdue or [AR], and not in a list above")
+    mine = area["for_operator"]["todos"]
+    for x in mine[:4]:
+        t.tln(f"{x['area']} p{x['priority']} due {x['due_date']} | {x['title']}")
+    assert any(x["title"] == "an overdue report" for x in mine)
+    listed = {x["todo_id"] for name, a in area.items() if name != "for_operator" for x in a["todos"]}
+    assert not listed & {x["todo_id"] for x in mine}, "a ticket is listed twice"
+    assert not any("inside" in x["title"] for x in mine)
+
+    t.h1("the draft names what was left out, whatever the model wrote")
+    t.tln(out["text"])
+
+
+def test_week_prep_hard_limit(t: bt.TestCaseRun) -> None:
+    t.h1("a read that grows past the limit is left out, largest first, and named")
+    facts = {"small": {"n": 1}, "grown": ["y" * 60] * 5000, "also_big": ["z" * 60] * 1000}
+    kept, left = board.fit(facts, limit=100_000)
+    t.tln(f"kept: {sorted(k for k in kept if 'left_out' not in kept[k])}")
+    t.tln(f"told to the model: {kept['grown']}")
+    for line in left:
+        t.tln(f"told to the reader: {line}")
+    assert facts["grown"][0] == "y" * 60, "the caller's facts were changed"
+
+    t.h1("within the limit nothing changes")
+    kept, left = board.fit({"small": {"n": 1}}, limit=100_000)
+    t.tln(f"{kept} {left}")
+
+
+def test_week_prep_failure_leaves_a_draft(t: bt.TestCaseRun) -> None:
+    client = _client()
+    _load_all(client)
+
+    class Refuses(FakeLLM):
+        def complete(self, system, user, max_tokens=2000):
+            raise LLMError("LLM fake-1 -> 400: string too long")
+
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(board, "BRIEFS", Path(tmp)):
+        def go(llm):
+            try:
+                board.run("week-prep.md", "plan", client=client, llm=llm, as_of=AS_OF)
+                return "ok"
+            except LLMError as e:
+                return f"raised {e}"
+        shown = lambda: [f"{p.name}: {p.read_text()!r}" for p in sorted(Path(tmp).iterdir())]
+
+        t.h1("the run fails: it still raises, and the week's draft says so")
+        t.tln(go(Refuses()))
+        for line in shown():
+            t.tln(line)
+        t.h1("a later good run replaces the note")
+        t.tln(go(FakeLLM()))
+        first = [p.name for p in sorted(Path(tmp).iterdir())]
+        t.tln(f"{first}, failed: {'FAILED' in (Path(tmp) / first[0]).read_text()}")
+        t.h1("a failed rerun doesn't overwrite a good draft")
+        t.tln(go(Refuses()))
+        for p in sorted(Path(tmp).iterdir()):
+            t.tln(f"{p.name}: failed={'FAILED' in p.read_text()}")
