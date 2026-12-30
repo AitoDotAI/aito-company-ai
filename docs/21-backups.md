@@ -108,6 +108,63 @@ to Aito, Amplitude, the content map and the language model wait: rsync and
 azcopy, the downloads of nix-shell and uv, and the embeddings (`embed.py`) don't.
 Outside the jobs nothing waits: the app and the MCP server fail at once.
 
+### When a job fails
+
+`ops/job.sh` also **records every run** in `.jobs/` on this machine
+(gitignored): start, success or failure, and for a failure the exit code, the
+error's class and an HTTP status. Never the output itself, which can hold a key
+or customer data; that stays in the machine's journal.
+
+`company-ai jobs-check` (`src/company_ai/jobs.py`, hourly) reads the records and
+keeps **one board ticket per failing job**.
+
+- *Failing*: a daily or weekly job whose last run failed, or any job with no
+  success in time (26 hours, a week and 2 hours; 4 hours for the hourly
+  compaction, whose next run mends a single miss). So a run that never started,
+  because the laptop was off or a timer is gone, counts too.
+- *Works again*: a note is added, and the ticket goes to review unless somebody
+  owns it or works on it. The text people wrote is never changed.
+- *Closed by a person*: `archived` keeps it quiet until the job has worked once
+  (use it for a job stopped on purpose); after `done`, a new failure files a new
+  ticket.
+- After the machine was off or asleep, the first check judges only failed runs.
+  The missed timers fire on waking and get until the next check; the hourly
+  compaction gets its four hours from waking. A sleep under 3.5 hours isn't
+  noticed as one; the jobs' own limits are longer than that.
+- What can't be read or written is a problem: the other jobs are still checked,
+  and the check itself exits non-zero. A damaged line or file is reported once
+  and moved to `<name>.bad`.
+
+**Setting it up**, once per machine, from the checkout the other timers use. The
+units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path.
+Deploy the app first, or don't press Run on this routine until it is deployed: an
+older app doesn't know a routine that a program ticks (kind `machine`), so Run
+would let the assistant tick it and hide a stopped check for that day.
+
+```
+ops/jobs-check.sh --setup        # pins the instance, adds the routine below
+ops/jobs-check.sh --dry-run      # what it would do now
+sed "s|%h/aito-company-ai|$PWD|" ops/systemd/company-ai-jobs-check.service \
+  > ~/.config/systemd/user/company-ai-jobs-check.service
+cp ops/systemd/company-ai-jobs-check.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now company-ai-jobs-check.timer
+systemctl --user start company-ai-jobs-check.service    # one real run through the unit
+systemctl --user status company-ai-jobs-check.service   # status=0/SUCCESS, "jobs checked"
+```
+
+The dry run doesn't show that the unit's path is right; the last two lines do.
+
+**Is the check itself running?** The routine "The scheduled jobs are checked" is
+ticked once a day by a check without problems. If it is overdue on the Routines
+board, failing jobs are not being reported: it is overdue once a whole day has
+passed without a good check. Nothing is reported while the machine is off.
+
+`.jobs/` is ignored by git, so `git clean -fdx` deletes it: the records, the pin
+and the known tickets. Run `--setup` again after that; it finds the routine by its
+title and corrects its kind, and the open ticket of a failing job is found on the
+board. One whose job works again by then isn't: close it by hand.
+
 ## The second plane: off-box
 
 An env snapshot is a branch **inside the instance**. It undoes a bad write; it

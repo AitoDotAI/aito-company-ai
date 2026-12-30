@@ -1198,13 +1198,13 @@ export function Routines() {
                 {rt.notes && <span> · {rt.notes}</span>}
               </div>
             </div>
-            {rt.prep !== "none" &&
+            {rt.prep !== "none" && rt.prep !== "machine" &&
               <button className="prep-btn" disabled={busy || running}
                       onClick={(e) => { e.stopPropagation(); prepare(rt); }}>Prepare ✦</button>}
-            <button className="run-btn" disabled={busy || running}
+            {rt.prep !== "machine" && <button className="run-btn" disabled={busy || running}
                     title="run now through the assistant loop → document"
                     onClick={(e) => { e.stopPropagation(); run(rt); }}>
-              {running === rt.routine_id ? "Running…" : "Run ▶"}</button>
+              {running === rt.routine_id ? "Running…" : "Run ▶"}</button>}
             <div className={"st " + (rt.overdue ? "blocked" : rt.due ? "ready" : "done")}>
               {rt.overdue ? `overdue ${rt.days_overdue}d` : rt.due ? "due" : "done"}</div>
           </div>
@@ -1315,6 +1315,7 @@ function RoutineEditor({ routine, onClose, onSaved }) {
         <option value="none">none — a plain reminder</option>
         <option value="prospects">prospects — Aito candidates + a Claude prompt</option>
         <option value="brief">brief — the week-prep prompt</option>
+        <option value="machine">machine — a program does it and ticks it</option>
       </select></label>
       <label className="fld">notes<textarea value={f.notes} onChange={set("notes")} rows={2} /></label>
       {err && <div className="error">Save error: {err}</div>}

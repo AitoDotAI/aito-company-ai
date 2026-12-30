@@ -5,6 +5,7 @@ machine, and the clock is a stand-in."""
 import os
 import re
 import subprocess
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -134,9 +135,10 @@ def test_a_job_waits_out_a_lost_network(t: bt.TestCaseRun) -> None:
 
 
 def test_every_job_gets_the_budget(t: bt.TestCaseRun) -> None:
-    env = {k: v for k, v in os.environ.items() if k != net.WAIT_ENV}
-    done = subprocess.run([str(REPO_ROOT / "ops" / "job.sh"), "stub", "bash", "-c",
-                           f"echo ${net.WAIT_ENV}; exit 3"], env=env, capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as tmp:       # not the machine's own record
+        env = {**{k: v for k, v in os.environ.items() if k != net.WAIT_ENV}, "COMPANY_AI_JOBS_DIR": tmp}
+        done = subprocess.run([str(REPO_ROOT / "ops" / "job.sh"), "stub", "bash", "-c",
+                               f"echo ${net.WAIT_ENV}; exit 3"], env=env, capture_output=True, text=True)
     t.tln(f"a job may wait {done.stdout.strip()} s; its exit code comes through: {done.returncode}")
     assert (done.stdout.strip(), done.returncode) == ("300", 3)
     for unit in sorted((REPO_ROOT / "ops" / "systemd").glob("*.service")):
