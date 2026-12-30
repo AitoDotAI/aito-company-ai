@@ -14,6 +14,8 @@ doesn't name is counted as unmapped, never guessed (rule 3).
 
 import requests
 
+from .net import patiently
+
 URL = "https://aito.ai/content-map.json"
 VERSION = 1
 KINDS = {"page", "post", "usecase", "demo", "solution"}
@@ -73,7 +75,8 @@ def fetch(url: str = URL) -> dict[str, dict]:
     """The published map, parsed. Unreachable raises Unavailable; malformed
     raises from `parse`."""
     try:
-        response = requests.get(url, timeout=30, headers={"User-Agent": "aito-company-ai web pull"})
+        response = patiently(lambda: requests.get(
+            url, timeout=30, headers={"User-Agent": "aito-company-ai web pull"}))
         if response.status_code != 200:
             raise Unavailable(f"content map {url}: HTTP {response.status_code}")
         data = response.json()

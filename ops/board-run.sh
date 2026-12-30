@@ -26,5 +26,8 @@ export COMPANY_AI_ENV="${COMPANY_AI_ENV:-.env.aito}"
 prompt="${1:?usage: board-run.sh <prompt.md> <mode>}"
 mode="${2:?usage: board-run.sh <prompt.md> <mode>}"
 
+name=week-prep
+[ "$mode" != plan ] || name=week-plan
+
 cd "$REPO"
-exec nix-shell "$REPO/shell.nix" --run "uv run company-ai board-run '$prompt' --mode '$mode'"
+exec "$REPO/ops/job.sh" "$name" nix-shell "$REPO/shell.nix" --run "uv run company-ai board-run '$prompt' --mode '$mode'"

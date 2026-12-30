@@ -16,5 +16,8 @@ export NIX_PATH="${NIX_PATH:-nixpkgs=flake:nixpkgs:/nix/var/nix/profiles/per-use
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export COMPANY_AI_ENV="${COMPANY_AI_ENV:-.env.aito}"
 
+name=compact
+[ "${1:-}" != "--all" ] || name=compact-nightly
+
 cd "$REPO"
-exec nix-shell "$REPO/shell.nix" --run "uv run company-ai compact ${1:-}"
+exec "$REPO/ops/job.sh" "$name" nix-shell "$REPO/shell.nix" --run "uv run company-ai compact ${1:-}"

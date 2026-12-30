@@ -40,6 +40,7 @@ from . import contentmap, relations, schema
 from pathlib import Path
 
 from .aito import AitoClient
+from .net import patiently
 
 EXPORT_URL = "https://analytics.eu.amplitude.com/api/2/export"
 SITE_HOST = "aito.ai"
@@ -704,9 +705,9 @@ def fetch_day(day: str, now: datetime | None = None) -> list[dict]:
     start = datetime.combine(d - timedelta(days=1), datetime.min.time())
     end = min(datetime.combine(d + timedelta(days=1), datetime.min.time()) + timedelta(hours=23),
               now.replace(minute=0, second=0, microsecond=0))
-    response = requests.get(EXPORT_URL, params={"start": start.strftime("%Y%m%dT%H"),
-                                                "end": end.strftime("%Y%m%dT%H")},
-                            auth=(key, secret), timeout=300)
+    response = patiently(lambda: requests.get(
+        EXPORT_URL, params={"start": start.strftime("%Y%m%dT%H"), "end": end.strftime("%Y%m%dT%H")},
+        auth=(key, secret), timeout=300))
     if response.status_code == 404:
         return []
     assert response.status_code == 200, \

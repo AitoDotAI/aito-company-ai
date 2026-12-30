@@ -26,5 +26,5 @@ cd "$REPO"
 if [ -n "$only" ]; then
   exec nix-shell "$REPO/shell.nix" --run "uv run company-ai routines-run --only '$only'"
 else
-  exec nix-shell "$REPO/shell.nix" --run "uv run company-ai routines-run"
+  exec "$REPO/ops/job.sh" routines nix-shell "$REPO/shell.nix" --run "uv run company-ai routines-run"
 fi

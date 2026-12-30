@@ -29,6 +29,12 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export COMPANY_AI_ENV="${COMPANY_AI_ENV:-.env.aito}"
 cd "$REPO"
 
+# as a job (ops/job.sh): this script starts itself again under it
+if [ -z "${COMPANY_AI_UNDER_JOB:-}" ]; then
+  export COMPANY_AI_UNDER_JOB=1
+  exec "$REPO/ops/job.sh" backup-offbox "$REPO/ops/backup-offbox.sh" "$@"
+fi
+
 # the destination may be in the instance env file, as offbox-ship.sh reads it
 if [ -z "${COMPANY_AI_OFFBOX_DEST:-}" ] && [ -f "$COMPANY_AI_ENV" ]; then
   COMPANY_AI_OFFBOX_DEST="$(sed -n 's/^COMPANY_AI_OFFBOX_DEST=//p' "$COMPANY_AI_ENV" | tail -n 1)"
