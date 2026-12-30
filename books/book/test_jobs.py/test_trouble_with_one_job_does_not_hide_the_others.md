@@ -31,15 +31,27 @@
   <ticket 1> rnd ready, owner None: The Sunday week plan failed 28.12.2026 16:20
   the record keeps the good line only: True
 
+# A damaged line that can't be moved aside
+
+
+# Its good lines still count
+
+  says: filed <ticket 2>: The Saturday week prep failed 26.12.2026 17:20 (last run 26.12.2026 17:20 failed: exit 1, ConnectionError, NameResolutionError)
+  problem: week-prep: unreadable line 'half a line'
+  problem: week-prep.log: couldn't move it aside: IsADirectoryError: [Errno 21] Is a directory: '<dir>/week-prep.log.bad'
+  <ticket 1> rnd ready, owner None: The Sunday week plan failed 28.12.2026 16:20
+  <ticket 2> rnd ready, owner None: The Saturday week prep failed 26.12.2026 17:20
+
 # A file the check can't open
 
 
 # It is a problem, and the failing web pull is still found
 
-  says: filed <ticket 2>: The daily web pull failed 30.12.2026 03:26 (last run 30.12.2026 03:26 failed: exit 1, ConnectionError, NameResolutionError)
+  says: filed <ticket 3>: The daily web pull failed 30.12.2026 03:26 (last run 30.12.2026 03:26 failed: exit 1, ConnectionError, NameResolutionError)
   problem: last-check: IsADirectoryError: [Errno 21] Is a directory: '<dir>/last-check'
   <ticket 1> rnd ready, owner None: The Sunday week plan failed 28.12.2026 16:20
-  <ticket 2> rnd ready, owner None: The daily web pull failed 30.12.2026 03:26
+  <ticket 2> rnd ready, owner None: The Saturday week prep failed 26.12.2026 17:20
+  <ticket 3> rnd ready, owner None: The daily web pull failed 30.12.2026 03:26
 
 # The board can't be written for one job
 

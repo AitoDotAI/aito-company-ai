@@ -136,7 +136,9 @@ keeps **one board ticket per failing job**.
   and moved to `<name>.bad`.
 
 **Setting it up**, once per machine, from the checkout the other timers use. The
-units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path:
+units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path.
+Deploy the app first: an older one doesn't know a routine that a program ticks
+(kind `machine`), and its Run button would let the assistant tick it.
 
 ```
 ops/jobs-check.sh --setup        # pins the instance, adds the routine below
@@ -159,7 +161,8 @@ passed without a good check. Nothing is reported while the machine is off.
 
 `.jobs/` is ignored by git, so `git clean -fdx` deletes it: the records, the pin
 and the known tickets. Run `--setup` again after that; it finds the routine by its
-title, and open tickets are found on the board.
+title and corrects its kind, and the open ticket of a failing job is found on the
+board. One whose job works again by then isn't: close it by hand.
 
 ## The second plane: off-box
 

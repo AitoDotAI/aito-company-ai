@@ -248,6 +248,45 @@ def test_a_failure_right_after_done(t: bt.TestCaseRun) -> None:
         m.check("The failure after it was closed is news", 2, NOW + timedelta(hours=1))
 
 
+def test_the_hourly_job_after_done(t: bt.TestCaseRun) -> None:
+    """Closed at 11:21 while it was failing; the run after that shows whether it works."""
+    failing = ((6, "ok", ""), (1.3, "fail", LOST), (0.3, "fail", LOST))
+    for label, run, tickets in (("The next run works", (-0.7, "ok", ""), 1), ("The next run fails", (-0.7, "fail", LOST), 2)):
+        client = _fresh()
+        with tempfile.TemporaryDirectory() as d:
+            m = _Machine(t, client, Path(d))
+            (m.dir / "awake-since").write_text(_at(30) + "\n")
+            m.ran("compact", *failing)
+            m.check(f"{label}. First the ticket", 1)
+            log.update_todo(client, m.rows()[0]["todo_id"], {"status": "done"})
+            m.ran("compact", *failing, (-0.1, "fail", LOST))
+            m.check("Failed once more, minutes after it was closed: no new ticket yet", 1, NOW + timedelta(minutes=10))
+            m.ran("compact", *failing, (-0.1, "fail", LOST), run)
+            m.check(label, tickets, NOW + timedelta(hours=1))
+
+
+def test_a_forgotten_ticket_that_says_it_works(t: bt.TestCaseRun) -> None:
+    """The ticket is in review after "works again", this machine has lost its
+    files, and the job fails again: the note and both moves still happen."""
+    client = _fresh()
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        m.ran("backup", *FAILED)
+        m.check("The ticket", 1)
+        ticket = m.rows()[0]["todo_id"]
+        m.ran("backup", (5, "ok", ""))
+        m.check("It works again", 1)
+        (m.dir / "backup.ticket").unlink()
+        m.ran("backup", (5, "ok", ""), (0.2, "fail", LOST))
+        m.check("Failing again, and the machine has forgotten the ticket", 1)
+        assert todos.one(client, ticket)["status"] == "ready"
+        m.ran("backup", (5, "ok", ""), (0.2, "fail", LOST), (0.1, "ok", ""))
+        m.check("It works again", 1)
+        row = todos.one(client, ticket)
+        t.tln("  | " + row["detail"].replace("\n", "\n  | "))
+        assert row["status"] == "review" and row["detail"].count("works again.") == 2
+
+
 def test_a_ticket_taken_while_the_check_runs(t: bt.TestCaseRun) -> None:
     client = _fresh()
     with tempfile.TemporaryDirectory() as d:
@@ -325,12 +364,21 @@ def test_trouble_with_one_job_does_not_hide_the_others(t: bt.TestCaseRun) -> Non
         t.tln(f"  the record keeps the good line only: {(m.dir / 'backup.log').read_text() == good}")
         assert (m.dir / "backup.log").read_text() == good
 
+    t.h1("A damaged line that can't be moved aside")
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        (m.dir / "week-prep.log.bad").mkdir()
+        (m.dir / "week-prep.log").write_text("half a line\n" + _runs((180, "ok", ""), (90, "fail", LOST)))
+        (m.dir / "week-prep.ok").unlink()
+        report = m.check("Its good lines still count", 2)
+        assert len(report.problems) == 2 and "week prep" in report.said[-1]
+
     t.h1("A file the check can't open")
     with tempfile.TemporaryDirectory() as d:
         m = _Machine(t, client, Path(d))
         (m.dir / "last-check").mkdir()
         m.ran("web-pull", *FAILED)
-        report = m.check("It is a problem, and the failing web pull is still found", 2)
+        report = m.check("It is a problem, and the failing web pull is still found", 3)
         assert len(report.problems) == 1 and "web pull" in report.said[-1]
 
     t.h1("The board can't be written for one job")
@@ -427,8 +475,12 @@ def test_the_check_is_pinned_and_seen(t: bt.TestCaseRun) -> None:
         assert client.count("routines") == 1
         for p in tmp.iterdir():
             p.unlink()                              # git clean -fdx
+        rid = client.query({"from": "routines", "where": {}, "limit": 1})["hits"][0]["routine_id"]
+        log.update_routine(client, rid, {"prep": "none"})
         jobs.setup(client, tmp, "ours/db/x")
-        t.tln(f"set up again after losing its files; routines: {client.count('routines')}")
+        kind = client.query({"from": "routines", "where": {}, "limit": 1})["hits"][0]["prep"]
+        t.tln(f"set up again after losing its files; routines: {client.count('routines')}, its kind corrected to {kind}")
+        assert kind == "machine"
         assert client.count("routines") == 1
         jobs.require_pinned(tmp, "ours/db/x")
         refused("another instance", "theirs/db/y")

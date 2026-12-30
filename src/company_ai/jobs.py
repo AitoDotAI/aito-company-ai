@@ -70,6 +70,16 @@ def _aside(path: Path, text: str) -> None:
         f.write(text if text.endswith("\n") else text + "\n")
 
 
+def _set_aside(path: Path, text: str, problems: list[str], then) -> None:
+    """Move what can't be read out of the way. Failing at that is a problem of
+    its own; the rest can still be judged."""
+    try:
+        _aside(path, text)
+        then()
+    except OSError as e:
+        problems.append(f"{path.name}: couldn't move it aside: {type(e).__name__}: {e}")
+
+
 def _time(text: str) -> datetime:
     at = datetime.fromisoformat(text.strip())
     assert at.tzinfo is not None, f"a time without its offset: {text!r}"
@@ -152,13 +162,16 @@ def _readable(directory: Path, job: str, apply: bool, problems: list[str]) -> tu
     if bad:
         problems += [f"{job}: unreadable line {line!r}" for line in bad]
         if apply:
-            with open(directory / f"{job}.lock", "w") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                now_there = record.read_text(errors="replace")
-                bad = _parse(now_there)[1]
-                if bad:
-                    _aside(record, "\n".join(bad))
-                _write(record, "".join(f"{x}\n" for x in now_there.split("\n") if x and x not in bad))
+            try:
+                with open(directory / f"{job}.lock", "w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    now_there = record.read_text(errors="replace")
+                    bad = _parse(now_there)[1]
+                    if bad:
+                        _aside(record, "\n".join(bad))
+                    _write(record, "".join(f"{x}\n" for x in now_there.split("\n") if x and x not in bad))
+            except OSError as e:      # the good lines are judged anyway
+                problems.append(f"{record.name}: couldn't move it aside: {type(e).__name__}: {e}")
     return text, _time_text(ok, apply, problems)
 
 
@@ -173,8 +186,7 @@ def _time_text(path: Path, apply: bool, problems: list[str]) -> str | None:
     except (ValueError, AssertionError):
         problems.append(f"{path.name}: not a time: {text!r}")
         if apply:
-            _aside(path, text)
-            path.unlink()
+            _set_aside(path, text, problems, path.unlink)
         return None
 
 
@@ -187,9 +199,9 @@ class _Ticket:
     it, and for which outage. Kept here and not in the ticket's text, which
     people edit."""
 
-    def __init__(self, directory: Path, job: str, apply: bool):
+    def __init__(self, directory: Path, job: str, apply: bool, problems: list[str]):
         self.path, self.apply = directory / f"{job}.ticket", apply
-        self.known, self.damaged = None, None
+        self.known = None
         text = self.path.read_text(errors="replace") if self.path.exists() else None
         try:
             if text is not None:
@@ -197,10 +209,9 @@ class _Ticket:
                 assert known["todo_id"] and known["state"] in (FAILING, WORKS)
                 self.known = known
         except (ValueError, KeyError, TypeError, AssertionError):
-            self.damaged = repr(text)
+            problems.append(f"{job}: its ticket file can't be read, looking on the board instead: {text!r}")
             if apply:
-                _aside(self.path, text)
-                self.path.unlink()
+                _set_aside(self.path, text, problems, self.path.unlink)
 
     def keep(self, **fields) -> None:
         self.known = {**(self.known or {}), **fields}
@@ -245,17 +256,19 @@ def _last_said(detail: str | None) -> str | None:
     return None
 
 
-def _same_outage(known: dict, status: str, v: dict, now: datetime, hours: int) -> bool:
+def _same_outage(known: dict, status: str, v: dict, now: datetime, spec: Job) -> bool:
     """A person closed the ticket and the job is failing: is it still what they
     closed? Archived means "I know", until the job has worked once. Done means
-    "fixed", so a failure not seen while it was open is news."""
+    "fixed", so a failure not seen while it was open is news; for an hourly job
+    only one after the closing was seen, as the next run may show it works."""
     if known["state"] == WORKS or known.get("last_ok") != _iso(v["last_ok"]):
         return False
     if status == "archived":
         return True
-    seen = known.get("last_fail")
-    return not ((v["last_fail"] and (seen is None or v["last_fail"] > _time(seen)))
-                or (v["late"] and now - _time(known["closed_seen"]) > timedelta(hours=hours)))
+    closed = _time(known["closed_seen"])
+    seen = closed if spec.rerun_soon else _time(known["last_fail"]) if known.get("last_fail") else None
+    return not ((v["last_fail"] and (seen is None or v["last_fail"] > seen))
+                or (v["late"] and now - closed > timedelta(hours=spec.hours)))
 
 
 def _file(client: AitoClient, job: str, v: dict, ticket: _Ticket) -> list[str]:
@@ -288,8 +301,11 @@ def _keep_in_step(client: AitoClient, job: str, v: dict, ticket: _Ticket, now: d
         if row is None:
             return _file(client, job, v, ticket)
         ticket.forget()
-        ticket.keep(todo_id=row["todo_id"], state=FAILING, last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
-        return [f"{row['todo_id']} is already open for {job}"]
+        said = _last_said(row.get("detail")) or FAILING
+        ticket.keep(todo_id=row["todo_id"], state=said, last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
+        if said == FAILING:
+            return [f"{row['todo_id']} is already open for {job}"]
+        # it says the job works, which is no longer so: go on and note that
     known = ticket.known
     if row["status"] in schema.TERMINAL_STATUSES:
         if v["state"] == WORKS:
@@ -297,7 +313,7 @@ def _keep_in_step(client: AitoClient, job: str, v: dict, ticket: _Ticket, now: d
             return []
         if "closed_seen" not in known:
             ticket.keep(closed_seen=_iso(now))
-        if v["state"] != FAILING or _same_outage(ticket.known, row["status"], v, now, spec.hours):
+        if v["state"] != FAILING or _same_outage(ticket.known, row["status"], v, now, spec):
             return []
         return _file(client, job, v, ticket)
     if "closed_seen" in known:      # somebody opened it again
@@ -307,7 +323,7 @@ def _keep_in_step(client: AitoClient, job: str, v: dict, ticket: _Ticket, now: d
         if known.get("last_fail") != _iso(v["last_fail"]):
             ticket.keep(last_fail=_iso(v["last_fail"]))      # seen while the ticket is open
         return []
-    if _last_said(row["detail"]) == v["state"]:
+    if _last_said(row.get("detail")) == v["state"]:
         ticket.keep(state=v["state"], last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
         return [f"{row['todo_id']}: already noted for {job}"]
     # A note is appended, never the text rewritten: people work in it. The
@@ -399,9 +415,7 @@ def _check(client: AitoClient, directory: Path, now: datetime, apply: bool) -> R
     for job in JOBS:
         try:
             v = judge(job, *_readable(directory, job, apply, problems), since, now, woke, awake_since)
-            ticket = _Ticket(directory, job, apply)
-            if ticket.damaged:
-                problems.append(f"{job}: its ticket file can't be read, looking on the board instead: {ticket.damaged}")
+            ticket = _Ticket(directory, job, apply, problems)
             said += _keep_in_step(client, job, v, ticket, now)
         except Exception as e:  # noqa: BLE001 — reported per job; the caller exits non-zero
             problems.append(f"{job}: {type(e).__name__}: {e}")
@@ -423,6 +437,8 @@ def setup(client: AitoClient, directory: Path, host: str) -> list[str]:
         # the board may have it already: .jobs/ is lost with `git clean -fdx`
         same = [r for r in client.query({"from": "routines", "where": {"active": True}, "limit": 1000})["hits"]
                 if r["title"] == ROUTINE_TITLE]
+        if same and same[0]["prep"] != "machine":     # else the assistant could run and tick it
+            log.update_routine(client, same[0]["routine_id"], {"prep": "machine"})
         row = same[0] if same else log.add_routine(client, ROUTINE_TITLE, "operations", "daily", prep="machine", notes=(
             "Ticked by the hourly check of the scheduled jobs (docs/21), once a day. Overdue means the "
             "check itself doesn't run or can't finish: then a failing job is not reported."))

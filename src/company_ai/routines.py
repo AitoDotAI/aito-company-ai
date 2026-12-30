@@ -44,9 +44,10 @@ def due_state(routine: dict, as_of: date) -> dict:
     last = date.fromisoformat(routine["last_done"]) if routine.get("last_done") else None
     due = last is None or last < scheduled
     days = (as_of - scheduled).days if due else 0
-    if routine["cadence"] == "daily" and due:
-        # a daily routine is scheduled today, every day: it is overdue by the
-        # whole days missed before today, since it was last done or was added
+    if routine["cadence"] == "daily" and routine.get("prep") == "machine" and due:
+        # a daily routine is scheduled today, every day, so a person's is never
+        # overdue (a weekend isn't a miss). A program has no weekend: it is
+        # overdue by the whole days missed since it was last done or was added
         first = last + timedelta(days=1) if last else date.fromisoformat(routine.get("created") or as_of.isoformat())
         days = max(0, (as_of - first).days)
     return {
