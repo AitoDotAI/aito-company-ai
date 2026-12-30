@@ -108,6 +108,53 @@ to Aito, Amplitude, the content map and the language model wait: rsync and
 azcopy, the downloads of nix-shell and uv, and the embeddings (`embed.py`) don't.
 Outside the jobs nothing waits: the app and the MCP server fail at once.
 
+### When a job fails
+
+`ops/job.sh` also **records every run** in `.jobs/` on this machine
+(gitignored): start, success or failure, and for a failure the exit code, the
+error's class and an HTTP status. Never the output itself, which can hold a key
+or customer data; that stays in the machine's journal.
+
+`company-ai jobs-check` (`src/company_ai/jobs.py`, hourly) reads the records and
+keeps **one board ticket per failing job**.
+
+- *Failing*: a daily or weekly job whose last run failed, or any job with no
+  success in time (26 hours, a week and 2 hours; 4 hours for the hourly
+  compaction, whose next run mends a single miss). So a run that never started,
+  because the laptop was off or a timer is gone, counts too.
+- *Works again*: a note is added, and the ticket goes to review unless somebody
+  owns it or works on it. The text people wrote is never changed.
+- *Closed by a person*: `archived` keeps it quiet until the job has worked once
+  (use it for a job stopped on purpose); after `done`, a new failure files a new
+  ticket.
+- After the machine was off or asleep, the first check judges only failed runs.
+  The missed timers fire on waking and get until the next check; the hourly
+  compaction gets its four hours from waking.
+- What can't be read or written is a problem: the other jobs are still checked,
+  and the check itself exits non-zero.
+
+**Setting it up**, once per machine, from the checkout the other timers use. The
+units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path:
+
+```
+ops/jobs-check.sh --setup        # pins the instance, adds the routine below
+ops/jobs-check.sh --dry-run      # what it would do now
+sed "s|%h/aito-company-ai|$PWD|" ops/systemd/company-ai-jobs-check.service \
+  > ~/.config/systemd/user/company-ai-jobs-check.service
+cp ops/systemd/company-ai-jobs-check.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now company-ai-jobs-check.timer
+systemctl --user start company-ai-jobs-check.service    # one real run through the unit
+systemctl --user status company-ai-jobs-check.service   # status=0/SUCCESS, "jobs checked"
+```
+
+The dry run doesn't show that the unit's path is right; the last two lines do.
+
+**Is the check itself running?** The routine "The scheduled jobs are checked" is
+ticked once a day by a check without problems. If it is overdue on the Routines
+board, failing jobs are not being reported. Nothing is reported while the
+machine is off.
+
 ## The second plane: off-box
 
 An env snapshot is a branch **inside the instance**. It undoes a bad write; it

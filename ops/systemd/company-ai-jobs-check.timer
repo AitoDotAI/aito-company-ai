@@ -1,0 +1,9 @@
+[Unit]
+Description=Company AI — check the scheduled jobs (hourly, but not 08:00-10:00)
+
+[Timer]
+# after the hourly compaction and the nightly jobs; the board isn't written to 08:00-10:00
+OnCalendar=*-*-* 00..07,10..23:20:00
+
+[Install]
+WantedBy=timers.target
