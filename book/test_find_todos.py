@@ -15,6 +15,9 @@ TICKETS = (  # title, detail, area, what then happens to it
     ("The nightly export stops halfway", "The disk of the export machine fills up.", "rnd", None),
     ("Export button missing for a viewer", None, "rnd", "done"),
     ("Login page is slow", "The first request after the nightly restart takes 20 seconds.", "rnd", "archived"),
+    ("It crashes on an empty file", "Seen in jobs.py", "rnd", None),
+    ("Lost edits", "Two calls of update_todo() at once.", "rnd", None),
+    ("Since the upgrade", "Works before 2.14.3", "rnd", None),
     ("Order new export brochures", "For the fair.", "operations", None),
 )
 
@@ -60,16 +63,20 @@ def test_find_a_ticket_by_its_words(t: bt.TestCaseRun) -> None:
         hits = show("An archived one", "slow login page", top_n=3)
         assert (hits[0]["title"], hits[0]["status"]) == (TICKETS[2][0], "archived")
         hits = show("One area", "export", area="operations")
-        assert [h["title"] for h in hits] == [TICKETS[3][0]]
+        assert [h["title"] for h in hits] == [TICKETS[-1][0]]
         hits = show("One status", "export", status="done")
         assert [h["title"] for h in hits] == [TICKETS[1][0]]
+        for text, n in (("jobs.py", 3), ("src/company_ai/jobs.py:250", 3), ("`jobs.py`, again", 3),
+                        ("update_todo", 4), ("2.14.3", 5)):
+            hits = show(f"A name with a dot or an underscore: {text}", text, top_n=3)
+            assert TICKETS[n][0] in [h["title"] for h in hits]
         assert show("No such word", "zeppelin") == []
         assert show("The same thing in Finnish isn't found", "yöllinen vienti pysähtyy") == []
 
         t.h1("What it refuses")
         for args, kw in ((("  ",), {}), (("?!",), {}), (("export",), {"area": "exports"}),
                          (("export",), {"status": "open"}), (("export",), {"top_n": 0}),
-                         ((" ".join(f"w{i}" for i in range(41)),), {})):
+                         ((" ".join(f"w{i}" for i in range(41)),), {}), (("x" * 1001,), {})):
             try:
                 server.find_todos(*args, **kw)
                 raise RuntimeError("accepted")

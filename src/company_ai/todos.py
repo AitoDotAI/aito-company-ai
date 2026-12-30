@@ -96,7 +96,10 @@ def find(client: AitoClient, text: str, area: str | None = None,
     """The todos with any of the words of `text` in the title or the detail,
     closed ones too, best match first. Aito matches and orders (`$similarity`
     to both texts); Python only splits the string, as in search.py (rule 2)."""
-    words = list(dict.fromkeys(re.findall(r"[^\W_]+", text.lower())))
+    assert len(text) <= 1000, f"{len(text)} characters; use the few words that matter (1000 at most)"
+    # the text index keeps `jobs.py`, `update_todo` and `2.14.3` as one word, so
+    # look for such names whole as well as in pieces
+    words = list(dict.fromkeys(re.findall(r"\w+(?:\.\w+)*", text.lower()) + re.findall(r"[^\W_]+", text.lower())))
     assert words, f"no words to look for in {text!r}"
     assert len(words) <= 40, f"{len(words)} different words; use the few that matter (40 at most)"
     assert area is None or area in schema.TODO_AREAS, f"unknown area {area!r}; have {sorted(schema.TODO_AREAS)}"

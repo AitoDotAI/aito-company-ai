@@ -34,6 +34,31 @@
 1 shown of 1 with any of the words
   done      Export button missing for a viewer
 
+# A name with a dot or an underscore: jobs.py
+
+1 shown of 1 with any of the words
+  ready     It crashes on an empty file
+
+# A name with a dot or an underscore: src/company_ai/jobs.py:250
+
+1 shown of 1 with any of the words
+  ready     It crashes on an empty file
+
+# A name with a dot or an underscore: `jobs.py`, again
+
+1 shown of 1 with any of the words
+  ready     It crashes on an empty file
+
+# A name with a dot or an underscore: update_todo
+
+1 shown of 1 with any of the words
+  ready     Lost edits
+
+# A name with a dot or an underscore: 2.14.3
+
+1 shown of 1 with any of the words
+  ready     Since the upgrade
+
 # No such word
 
 0 shown of 0 with any of the words
@@ -50,3 +75,4 @@
   unknown status 'open'; have ['archived', 'blocked', 'done', 'draft', 'monitor', 'on_track', 'prog', 'ready', 'review']
   top_n must be 1-50, got 0
   41 different words; use the few that matter (40 at most)
+  1001 characters; use the few words that matter (1000 at most)
