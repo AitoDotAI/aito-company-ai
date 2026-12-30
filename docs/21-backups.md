@@ -98,10 +98,15 @@ Every scheduled job here (snapshot, compactions, web pull, week prep and plan,
 off-box backup, routines) starts through `ops/job.sh`, which lets it wait for a
 lost network. A request that couldn't connect at all (name lookup, refused,
 connect timeout) never arrived, so it is safe to send again, an insert too. The
-job gets 5 minutes without a connection in all, however many requests it makes
+job may spend 5 minutes waiting in all, however many requests it makes
 (`COMPANY_AI_CONNECT_WAIT_S`, `src/company_ai/net.py`); then it fails as before.
-A connection lost later isn't retried here. Outside the jobs nothing waits: the
-app and the MCP server fail at once.
+The clock starts when a request's first attempt has failed, and after the budget
+each later request still gets one try, so a job with several slow requests (the
+web pull) can end some minutes later than that.
+A connection lost later isn't retried here. Only our own requests
+to Aito, Amplitude, the content map and the language model wait: rsync and
+azcopy, the downloads of nix-shell and uv, and the embeddings (`embed.py`) don't.
+Outside the jobs nothing waits: the app and the MCP server fail at once.
 
 ## The second plane: off-box
 

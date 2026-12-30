@@ -59,9 +59,11 @@ _BUDGET = _Budget()
 
 def patiently(send: Callable[[], T]) -> T:
     """`send()`, tried again while no connection can be made, until this
-    process has gone COMPANY_AI_CONNECT_WAIT_S seconds without one; then the
-    last error. An attempt under way is not cut short, so the end can be late
-    by that request's own connect timeout."""
+    process has spent COMPANY_AI_CONNECT_WAIT_S seconds on that; then the last
+    error. The clock starts when a request's first attempt has failed, no
+    attempt is cut short, and once the budget is spent every later request still
+    gets one try. So a job with several slow requests (the web pull) can end
+    some minutes after its budget, not just one timeout after it."""
     budget, pause, waiting = float(os.environ.get(WAIT_ENV) or 0), _FIRST_S, False
     try:
         while True:
