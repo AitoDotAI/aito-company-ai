@@ -1214,6 +1214,21 @@ def todo_read(todo_id: str) -> dict:
 
 
 @mcp.tool()
+def find_todos(text: str, area: str | None = None, status: str | None = None,
+               top_n: int = 10) -> dict:
+    """Find todos by their words, best match first: use it before filing a fault,
+    to see whether it is known. Looks in the title and the detail of every todo,
+    done and archived ones included; area= and status= narrow it. Returns
+    todo_id, title, status and owner; read one with todo_read(todo_id).
+    `total` counts every todo with ANY of the words, so it is usually large.
+
+    No hit doesn't prove that a fault is new: it may be described in other
+    words, so try a second wording. Finnish and English words don't match each
+    other: search in both languages."""
+    return todos.find(_client(), text, area=area, status=status, top_n=top_n).derived
+
+
+@mcp.tool()
 def score_post(platform: str, features: dict | None = None) -> dict:
     """Score a marketing draft before posting. platform is linkedin /
     hackernews / reddit / blog. `features` may include tone (narrate/
