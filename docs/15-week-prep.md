@@ -20,9 +20,22 @@ the numbers Aito produced.
 `board.WEEK_PREP_READS` — a fixed planning set:
 
 ```
-todos_now · todos_area · deal_pipeline · experiment_board · funnel ·
-score_post · what_changed
+week · week_rules · overdue_commitments · who_to_call · todos_now ·
+todos_area · deal_pipeline · experiment_board · funnel · score_post ·
+what_changed
 ```
+
+- `week`: the five days after the run, with Finnish public holidays
+  (`board.HOLIDAYS`, kept by hand; a year that isn't there is reported as
+  unknown, not as free of holidays).
+- `week_rules`: how the operator's week really runs. It is personal, so it is
+  not in this repo: write it as one document with the topic `week-rules`, in the
+  dashboard or over MCP. The next run follows it. Two such documents are refused.
+- `who_to_call`: five contacts per window on that week's call days
+  (`board.CALL_DAYS`), asked for those days and not for the weekend the plan is
+  written on.
+- `overdue_commitments`: what we owe and haven't delivered (docs/43); it leads
+  the plan.
 
 `gather()` collects those facts (deterministic given `as_of`); `assemble()`
 builds the `(system, user)` messages (pure given its inputs); the LLM call is

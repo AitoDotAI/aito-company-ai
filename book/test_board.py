@@ -16,7 +16,7 @@ from unittest import mock
 
 import booktest as bt
 
-from company_ai import funnels, board, loaders, schema
+from company_ai import funnels, board, loaders, log, schema
 from company_ai.aito import AitoClient
 from company_ai.config import SEED_DIR, Config
 from dataclasses import replace
@@ -254,3 +254,55 @@ def test_week_prep_failure_leaves_a_draft(t: bt.TestCaseRun) -> None:
         t.tln(go(Refuses()))
         for p in sorted(Path(tmp).iterdir()):
             t.tln(f"{p.name}: failed={'FAILED' in p.read_text()}")
+
+
+def test_week_prep_plans_the_operators_real_week(t: bt.TestCaseRun) -> None:
+    """The draft of 29.12.2026 planned a public holiday as a work day, had no
+    one to call and followed an old calendar (td-20261229150350664989)."""
+    client = _client()
+    _load_all(client)
+    loaders.load_companies(client, SEED_DIR)
+    loaders.load_facts(client, SEED_DIR)
+    client.delete_entries("documents", {"topics": board.RULES_TOPIC})
+    saturday = date(2027, 1, 2)
+    reads = ["week", "week_rules", "who_to_call", "overdue_commitments"]
+    assert set(reads) <= set(board.WEEK_PREP_READS)
+
+    t.h1("run on Saturday 2.1.2027: the week it plans, with its holiday")
+    facts = board.gather(client, reads, saturday)
+    for day in facts["week"]["days"]:
+        t.tln(f"{day['date']} {day['weekday']} {day.get('holiday', '')}")
+    t.h1("a year without a holiday table is said, not planned as if it had none")
+    t.tln(board.gather(client, ["week"], date(2028, 1, 1))["week"]["holidays"])
+
+    t.h1("who to call: the call days of that week, five per window, no holiday")
+    for call in facts["who_to_call"]:
+        t.tln(f"{call['date']} {call['weekday']} {call['window']} ({call['hours']}): {len(call['contacts'])}, "
+              f"asked for {call['contacts'][0]['why']['weekday']}")
+        assert call["date"] != "2027-01-06" and len(call["contacts"]) <= 5
+
+    t.h1("our overdue promises, oldest first")
+    for p in facts["overdue_commitments"]["commitments"][:3]:
+        t.tln(f"due {p['due']} {p['company']}")
+    assert facts["overdue_commitments"]["count"] > 0
+
+    t.h1("the operator's own rules: none stored, then one document")
+    t.tln(str(facts["week_rules"]))
+    log.add_document(client, title="My week", body="Calls on Tuesday.", kind="internal",
+                     area="operations", topics=board.RULES_TOPIC)
+    t.tln(str(board.gather(client, ["week_rules"], saturday)["week_rules"]["text"]))
+    t.h1("two such documents: refused, which one counts isn't ours to guess")
+    log.add_document(client, title="My other week", body="Calls on Friday.", kind="internal",
+                     area="operations", topics=board.RULES_TOPIC)
+    try:
+        board.gather(client, ["week_rules"], saturday)
+        raise RuntimeError("took one of two rule documents")
+    except AssertionError as e:
+        t.tln(str(e))
+    client.delete_entries("documents", {"topics": board.RULES_TOPIC})    # leave none for other tests
+    assert board.gather(client, ["week_rules"], saturday)["week_rules"]["text"] is None
+
+    t.h1("the public prompt names nobody's calendar")
+    prompt = (board.PROMPTS / "week-prep.md").read_text().lower()
+    t.tln(str([w for w in ("sisua", "no calls on a thursday", "conversation day") if w in prompt]))
+    assert "sisua" not in prompt
