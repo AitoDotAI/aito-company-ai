@@ -27,11 +27,15 @@ def test_due_state_by_cadence(t: bt.TestCaseRun) -> None:
         {"cadence": "weekly", "weekday": "fri", "last_done": None},     # Fri not yet reached → last Fri → due
         {"cadence": "monthly", "day_of_month": 1, "last_done": "2026-06-02"},  # done after the 1st → not due
         {"cadence": "daily", "last_done": "2026-06-16"},               # done yesterday → due today
+        {"cadence": "daily", "last_done": "2026-06-17"},               # done today → not due
+        {"cadence": "daily", "last_done": "2026-06-15"},               # nothing yesterday → overdue 1 day
+        {"cadence": "daily", "last_done": None, "created": "2026-06-17"},  # added today → due
+        {"cadence": "daily", "last_done": None, "created": "2026-06-14"},  # never done since Sunday → overdue
     ]
     for c in cases:
         s = routines.due_state(c, AS_OF)
         t.tln(f"  {c['cadence']:7} {c.get('weekday') or c.get('day_of_month') or '':>3} "
-              f"last_done={c['last_done']} → scheduled={s['scheduled']} due={s['due']} overdue={s['overdue']}")
+              f"last_done={c['last_done']} → scheduled={s['scheduled']} due={s['due']} overdue={s['overdue']} ({s['days_overdue']} d)")
 
 
 def test_board_and_tick(t: bt.TestCaseRun) -> None:

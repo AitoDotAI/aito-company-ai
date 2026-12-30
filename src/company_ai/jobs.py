@@ -11,8 +11,10 @@ that can't be written) is a problem in the report, and the others are still
 checked.
 """
 
+import fcntl
 import json
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -43,6 +45,7 @@ JOBS = {
 # machine was off or asleep. The timers it missed fire right after it wakes,
 # together with the check, so lateness is judged at the next check instead.
 ASLEEP = timedelta(hours=3, minutes=30)
+CATCH_UP = timedelta(hours=1)     # what the missed daily and weekly runs get after waking
 RUNNING = timedelta(hours=1)      # a start older than this with no end was killed
 AREA, ROLE = "rnd", "aito-company-ai"
 FAILING, WORKS, UNKNOWN = "failing", "works", "unknown"
@@ -54,6 +57,19 @@ class Report(NamedTuple):
     problems: list[str]    # what couldn't be judged or written; the run fails
 
 
+def _write(path: Path, text: str) -> None:
+    """Whole or not at all: a full disk or a kill leaves the old file."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(text)
+    new.replace(path)
+
+
+def _aside(path: Path, text: str) -> None:
+    """Keep what couldn't be read in <name>.bad, so it is reported once."""
+    with open(path.with_name(path.name + ".bad"), "a", errors="replace") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+
+
 def _time(text: str) -> datetime:
     at = datetime.fromisoformat(text.strip())
     assert at.tzinfo is not None, f"a time without its offset: {text!r}"
@@ -63,13 +79,15 @@ def _time(text: str) -> datetime:
 def _parse(text: str) -> tuple[list[tuple[datetime, str, str]], list[str]]:
     """(runs, unreadable lines). The good lines still say what they say."""
     runs, bad = [], []
-    for line in text.splitlines():
+    for line in text.split("\n"):
+        if not line:
+            continue
         try:
             at, event, cause = line.split("\t")
             assert event in ("start", "ok", "fail")
             runs.append((_time(at), event, cause))
         except (ValueError, AssertionError):
-            bad.append(f"unreadable line {line!r}")
+            bad.append(line)
     return runs, bad
 
 
@@ -79,15 +97,16 @@ def _local(at: datetime) -> str:
 
 def judge(job: str, text: str, ok_text: str | None, since: datetime | None, now: datetime,
           woke: bool = False, awake_since: datetime | None = None) -> dict:
-    """{state, why, last_ok, last_fail, bad} for one job. `text` is its record,
+    """{state, why, late, last_ok, last_fail} for one job. `text` is its record,
     `ok_text` the file with its last success. `since` is when the watching
     began (None: unknown): a job with no recorded success is due from then.
     `woke`: the machine has just been off or asleep, so only a failed run
-    counts, not a missing one. `awake_since`: when it last woke; an hourly job
-    has its hours from then, as its first run often meets a network that isn't
-    back yet and the next one mends it. UNKNOWN: nothing to say either way yet."""
+    counts, not a missing one. `awake_since`: when it last woke. The missed
+    daily and weekly runs get CATCH_UP from then; an hourly job has its hours
+    from then, as its first run often meets a network that isn't back yet and
+    the next one mends it. UNKNOWN: nothing to say either way yet."""
     spec = JOBS[job]
-    runs, bad = _parse(text)
+    runs, _ = _parse(text)
     running = bool(runs) and runs[-1][1] == "start" and (woke or now - runs[-1][0] < RUNNING)
     ended = []
     for i, (at, event, cause) in enumerate(runs):
@@ -97,10 +116,7 @@ def judge(job: str, text: str, ok_text: str | None, since: datetime | None, now:
             ended.append((at, "fail", "started and never finished"))
     oks = [at for at, event, _ in ended if event == "ok"]
     if ok_text is not None:
-        try:
-            oks.append(_time(ok_text))
-        except (ValueError, AssertionError):
-            bad.append(f"unreadable last success {ok_text!r}")
+        oks.append(_time(ok_text))
     last_ok = max(oks, default=None)
     last_fail = max((at for at, event, _ in ended if event == "fail"), default=None)
     due_from = last_ok or since
@@ -108,6 +124,8 @@ def judge(job: str, text: str, ok_text: str | None, since: datetime | None, now:
         due_from = max(due_from, awake_since)
     failed = last_fail is not None and (last_ok is None or last_fail > last_ok)
     late = not woke and due_from is not None and now - due_from > timedelta(hours=spec.hours)
+    if awake_since is not None and now - awake_since < CATCH_UP:
+        late = False
     if spec.optional and not runs and last_ok is None:
         late = False
     # a rerun under way gets its chance, unless the job is late anyway: one that
@@ -121,15 +139,43 @@ def judge(job: str, text: str, ok_text: str | None, since: datetime | None, now:
         why = f"no run recorded since {_local(since)}" if since else "no run recorded"
     fresh = last_ok is not None and now - last_ok <= timedelta(hours=spec.hours)
     return {"state": FAILING if failing else WORKS if fresh and not failed else UNKNOWN,
-            "why": why, "late": late, "last_ok": last_ok, "last_fail": last_fail, "bad": bad}
+            "why": why, "late": late, "last_ok": last_ok, "last_fail": last_fail}
 
 
-def _stamp_file(path: Path, now: datetime, renew: bool, apply: bool) -> datetime | None:
-    """The time in `path`; written when it isn't there, or on every run (`renew`)."""
-    text = path.read_text() if path.exists() else None
-    if apply and (text is None or renew):
-        path.write_text(now.isoformat(timespec="seconds") + "\n")
-    return _time(text) if text is not None else None
+def _readable(directory: Path, job: str, apply: bool, problems: list[str]) -> tuple[str, str | None]:
+    """The job's record and its last success, without what can't be read. That
+    is reported, and with `apply` moved aside, so the next check is clean. The
+    record is rewritten under the lock ops/job.sh takes to add a line."""
+    record, ok = directory / f"{job}.log", directory / f"{job}.ok"
+    text = record.read_text(errors="replace") if record.exists() else ""
+    bad = _parse(text)[1]
+    if bad:
+        problems += [f"{job}: unreadable line {line!r}" for line in bad]
+        if apply:
+            with open(directory / f"{job}.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                now_there = record.read_text(errors="replace")
+                bad = _parse(now_there)[1]
+                if bad:
+                    _aside(record, "\n".join(bad))
+                _write(record, "".join(f"{x}\n" for x in now_there.split("\n") if x and x not in bad))
+    return text, _time_text(ok, apply, problems)
+
+
+def _time_text(path: Path, apply: bool, problems: list[str]) -> str | None:
+    """The text of a file that holds one time; None when it isn't there or
+    can't be read, which is reported, and with `apply` moved aside."""
+    text = path.read_text(errors="replace") if path.exists() else None
+    try:
+        if text is not None:
+            _time(text)
+        return text
+    except (ValueError, AssertionError):
+        problems.append(f"{path.name}: not a time: {text!r}")
+        if apply:
+            _aside(path, text)
+            path.unlink()
+        return None
 
 
 def _iso(at: datetime | None) -> str | None:
@@ -152,13 +198,14 @@ class _Ticket:
                 self.known = known
         except (ValueError, KeyError, TypeError, AssertionError):
             self.damaged = repr(text)
+            if apply:
+                _aside(self.path, text)
+                self.path.unlink()
 
     def keep(self, **fields) -> None:
         self.known = {**(self.known or {}), **fields}
         if self.apply:
-            new = self.path.with_suffix(".ticket.new")
-            new.write_text(json.dumps(self.known, sort_keys=True) + "\n")
-            new.replace(self.path)
+            _write(self.path, json.dumps(self.known, sort_keys=True) + "\n")
 
     def forget(self) -> None:
         self.known = None
@@ -178,21 +225,37 @@ def _on_the_board(client: AitoClient, job: str) -> dict | None:
 
 def _row(client: AitoClient, todo_id: str) -> dict | None:
     hits = client.query({"from": "todos", "where": {"todo_id": todo_id},
-                         "select": ["todo_id", "status", "owner"], "limit": 1})["hits"]
+                         "select": ["todo_id", "status", "owner", "detail"], "limit": 1})["hits"]
     return hits[0] if hits else None
+
+
+class _Moved(Exception):
+    """Somebody took the ticket, or moved it, after it was read."""
+
+
+def _last_said(detail: str | None) -> str | None:
+    """What the monitor's own note says, if the ticket ends with one: then the
+    note was written, but this machine didn't get to remember it."""
+    marks = {f"{schema.HANDOFF_MARKER} (written by the monitor, ": WORKS, "[monitor, ": None}
+    last = (detail or "").rstrip().rsplit("\n\n", 1)[-1]
+    for mark, state in marks.items():
+        if last.startswith(mark):
+            return state or (WORKS if "] The job works again: " in last else
+                             FAILING if "] Failing again: " in last else None)
+    return None
 
 
 def _same_outage(known: dict, status: str, v: dict, now: datetime, hours: int) -> bool:
     """A person closed the ticket and the job is failing: is it still what they
     closed? Archived means "I know", until the job has worked once. Done means
-    "fixed", so a failure after that is news."""
+    "fixed", so a failure not seen while it was open is news."""
     if known["state"] == WORKS or known.get("last_ok") != _iso(v["last_ok"]):
         return False
     if status == "archived":
         return True
-    closed = _time(known["closed_seen"])
-    return not ((v["last_fail"] and v["last_fail"] > closed)
-                or (v["late"] and now - closed > timedelta(hours=hours)))
+    seen = known.get("last_fail")
+    return not ((v["last_fail"] and (seen is None or v["last_fail"] > _time(seen)))
+                or (v["late"] and now - _time(known["closed_seen"]) > timedelta(hours=hours)))
 
 
 def _file(client: AitoClient, job: str, v: dict, ticket: _Ticket) -> list[str]:
@@ -210,7 +273,7 @@ def _file(client: AitoClient, job: str, v: dict, ticket: _Ticket) -> list[str]:
         "the ticket goes to review unless somebody has it."))
     assert not new.get("already_recorded"), f"the board took {title!r} for a repeat of {new['todo_id']}"
     ticket.forget()
-    ticket.keep(todo_id=new["todo_id"], state=FAILING, last_ok=_iso(v["last_ok"]))
+    ticket.keep(todo_id=new["todo_id"], state=FAILING, last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
     return [f"filed {new['todo_id']}: {title} ({v['why']})"]
 
 
@@ -225,7 +288,7 @@ def _keep_in_step(client: AitoClient, job: str, v: dict, ticket: _Ticket, now: d
         if row is None:
             return _file(client, job, v, ticket)
         ticket.forget()
-        ticket.keep(todo_id=row["todo_id"], state=FAILING, last_ok=_iso(v["last_ok"]))
+        ticket.keep(todo_id=row["todo_id"], state=FAILING, last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
         return [f"{row['todo_id']} is already open for {job}"]
     known = ticket.known
     if row["status"] in schema.TERMINAL_STATUSES:
@@ -241,31 +304,60 @@ def _keep_in_step(client: AitoClient, job: str, v: dict, ticket: _Ticket, now: d
         ticket.known.pop("closed_seen")
         ticket.keep()
     if v["state"] in (UNKNOWN, known["state"]):
+        if known.get("last_fail") != _iso(v["last_fail"]):
+            ticket.keep(last_fail=_iso(v["last_fail"]))      # seen while the ticket is open
         return []
+    if _last_said(row["detail"]) == v["state"]:
+        ticket.keep(state=v["state"], last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
+        return [f"{row['todo_id']}: already noted for {job}"]
     # A note is appended, never the text rewritten: people work in it. The
     # status moves only between ready and review, and only while nobody has it.
-    free = not row.get("owner")
-    if v["state"] == FAILING:
-        note = f"[monitor, {_local(now)}] Failing again: {v['why']}"
-        move = {"status": "ready"} if free and row["status"] == "review" else {}
-    else:
-        note = (f"{schema.HANDOFF_MARKER} (written by the monitor, {_local(now)})\n"
-                f"CLAIM: {spec.title[0].lower()}{spec.title[1:]} works again.\n"
-                f"VERIFY: last success {_local(v['last_ok'])}, in the job's record on that machine.\n"
-                "SCOPE: only that a run succeeded; the monitor doesn't know what was fixed.\n"
-                "RISK: the cause may still be there and come back.\nPUSHED: nothing by the monitor.")
-        move = {"status": "review"} if free and row["status"] == "ready" else {}
-        if not move:
+    to = {"review": "ready"} if v["state"] == FAILING else {"ready": "review"}
+    move = to.get(row["status"]) if not row.get("owner") else None
+
+    def still_free(now_there: dict) -> None:
+        if now_there.get("owner") or now_there["status"] != row["status"]:
+            raise _Moved
+
+    def write(move: str | None) -> None:
+        if v["state"] == FAILING:
+            note = f"[monitor, {_local(now)}] Failing again: {v['why']}"
+        elif move:
+            note = (f"{schema.HANDOFF_MARKER} (written by the monitor, {_local(now)})\n"
+                    f"CLAIM: {spec.title[0].lower()}{spec.title[1:]} works again.\n"
+                    f"VERIFY: last success {_local(v['last_ok'])}, in the job's record on that machine.\n"
+                    "SCOPE: only that a run succeeded; the monitor doesn't know what was fixed.\n"
+                    "RISK: the cause may still be there and come back.\nPUSHED: nothing by the monitor.")
+        else:
             note = (f"[monitor, {_local(now)}] The job works again: last success {_local(v['last_ok'])}. "
                     "The status is left as it was.")
+        log.update_todo(client, row["todo_id"], {"status": move} if move else {}, append_detail=note,
+                        only_if=still_free if move else None)
+    if ticket.apply:
+        try:
+            write(move)
+        except _Moved:
+            move = None
+            write(None)
+        ticket.keep(state=v["state"], last_ok=_iso(v["last_ok"]), last_fail=_iso(v["last_fail"]))
     did = (f"{row['todo_id']}: {spec.title} "
            + (f"is failing again ({v['why']})" if v["state"] == FAILING else "works again")
-           + (f", to {move['status']}" if move else ", note only"))
-    if not ticket.apply:
-        return [f"would update {did}"]
-    log.update_todo(client, row["todo_id"], move, append_detail=note)
-    ticket.keep(state=v["state"], last_ok=_iso(v["last_ok"]))
-    return [did]
+           + (f", to {move}" if move else ", note only"))
+    return [did if ticket.apply else f"would update {did}"]
+
+
+@contextmanager
+def _alone(directory: Path, apply: bool):
+    """One check at a time: the timer and one by hand would each file."""
+    if not apply:
+        yield
+        return
+    with open(directory / "check.lock", "w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("✗ another jobs-check is running") from None
+        yield
 
 
 def check(client: AitoClient, directory: Path, now: datetime, apply: bool = False) -> Report:
@@ -280,29 +372,33 @@ def check(client: AitoClient, directory: Path, now: datetime, apply: bool = Fals
       it, or it is known already    -> the status stays
 
     Without `apply` nothing is written, here or on the board."""
-    said, problems = [], []
     if apply:
         directory.mkdir(parents=True, exist_ok=True)
+    with _alone(directory, apply):
+        return _check(client, directory, now, apply)
 
-    def stamp(name: str, renew: bool) -> datetime | None:
+
+def _check(client: AitoClient, directory: Path, now: datetime, apply: bool) -> Report:
+    said, problems = [], []
+
+    def stamp(name: str, renew: bool = False) -> datetime | None:
+        """The time in this file; written when it isn't there, or to renew it."""
+        text = None
         try:
-            return _stamp_file(directory / name, now, renew, apply)
-        except (ValueError, AssertionError) as e:
-            problems.append(f"{name} can't be read: {e}")
-            return None
-    since, before = stamp("watching-since", renew=False), stamp("last-check", renew=True)
-    if since is None and not problems:
-        since = now
+            text = _time_text(directory / name, apply, problems)
+            if apply and (text is None or renew):
+                _write(directory / name, now.isoformat(timespec="seconds") + "\n")
+        except OSError as e:
+            problems.append(f"{name}: {type(e).__name__}: {e}")
+        return _time(text) if text is not None else None
+    since, before = stamp("watching-since") or now, stamp("last-check", renew=True)
     woke = before is not None and now - before > ASLEEP
     awake_since = stamp("awake-since", renew=woke)
     if woke:
         awake_since = now
     for job in JOBS:
         try:
-            record, ok = directory / f"{job}.log", directory / f"{job}.ok"
-            v = judge(job, record.read_text(errors="replace") if record.exists() else "",
-                      ok.read_text(errors="replace") if ok.exists() else None, since, now, woke, awake_since)
-            problems += [f"{job}: {b}" for b in v["bad"]]
+            v = judge(job, *_readable(directory, job, apply, problems), since, now, woke, awake_since)
             ticket = _Ticket(directory, job, apply)
             if ticket.damaged:
                 problems.append(f"{job}: its ticket file can't be read, looking on the board instead: {ticket.damaged}")
@@ -322,12 +418,15 @@ def setup(client: AitoClient, directory: Path, host: str) -> list[str]:
     if pin.exists():
         require_pinned(directory, host)
     else:
-        pin.write_text(host + "\n")
+        _write(pin, host + "\n")
     if not routine.exists():
-        row = log.add_routine(client, ROUTINE_TITLE, "operations", "daily", notes=(
+        # the board may have it already: .jobs/ is lost with `git clean -fdx`
+        same = [r for r in client.query({"from": "routines", "where": {"active": True}, "limit": 1000})["hits"]
+                if r["title"] == ROUTINE_TITLE]
+        row = same[0] if same else log.add_routine(client, ROUTINE_TITLE, "operations", "daily", prep="machine", notes=(
             "Ticked by the hourly check of the scheduled jobs (docs/21), once a day. Overdue means the "
             "check itself doesn't run or can't finish: then a failing job is not reported."))
-        routine.write_text(row["routine_id"] + "\n")
+        _write(routine, row["routine_id"] + "\n")
     return [f"tickets go to {host}", f"last check shown as routine {routine.read_text().strip()}"]
 
 
@@ -344,4 +443,4 @@ def show_checked(client: AitoClient, directory: Path, today: date) -> None:
     if done.exists() and done.read_text().strip() == today.isoformat():
         return
     log.tick_routine(client, (directory / "routine").read_text().strip(), as_of=today)
-    done.write_text(today.isoformat() + "\n")
+    _write(done, today.isoformat() + "\n")

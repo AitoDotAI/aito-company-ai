@@ -1051,7 +1051,9 @@ EXPERIMENT_TERMINAL = {"validated", "invalidated", "inconclusive"}
 
 # routines enums (recurring agentic tasks)
 ROUTINE_CADENCE = {"daily", "weekly", "monthly"}
-ROUTINE_PREP = {"prospects", "brief", "none"}  # the agentic prep recipe
+# the agentic prep recipe; "machine" = a program does it and ticks it (the check
+# of the scheduled jobs, docs/21), so the assistant never runs it
+ROUTINE_PREP = {"prospects", "brief", "none", "machine"}
 
 # users (docs/27): the operator has the run of the place; an sdr gets the
 # read + safe-writes surface once role enforcement lands (parked Phase 2).

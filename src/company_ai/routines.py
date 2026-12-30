@@ -43,11 +43,17 @@ def due_state(routine: dict, as_of: date) -> dict:
     scheduled = _scheduled(routine, as_of)
     last = date.fromisoformat(routine["last_done"]) if routine.get("last_done") else None
     due = last is None or last < scheduled
+    days = (as_of - scheduled).days if due else 0
+    if routine["cadence"] == "daily" and due:
+        # a daily routine is scheduled today, every day: it is overdue by the
+        # whole days missed before today, since it was last done or was added
+        first = last + timedelta(days=1) if last else date.fromisoformat(routine.get("created") or as_of.isoformat())
+        days = max(0, (as_of - first).days)
     return {
         "scheduled": scheduled.isoformat(),
         "due": due,
-        "overdue": due and scheduled < as_of,
-        "days_overdue": (as_of - scheduled).days if due else 0,
+        "overdue": days > 0,
+        "days_overdue": days,
     }
 
 
@@ -176,7 +182,7 @@ def run_due(client: AitoClient, *, llm=None, as_of: date | None = None,
     for r in board(client, as_of=as_of).derived["routines"]:
         if only is not None and r["routine_id"] not in only:
             continue
-        if not force and not r.get("due"):
+        if r["prep"] == "machine" or (not force and not r.get("due")):
             continue
         ran.append(_execute(client, r, llm=llm, as_of=as_of, stamp=stamp))
     return {"as_of": as_of.isoformat(), "count": len(ran), "ran": ran}
@@ -193,6 +199,8 @@ def run_routine(client: AitoClient, routine_id: str, *, llm=None,
              if r["routine_id"] == routine_id]
     assert match, f"unknown routine_id {routine_id!r}"
     routine = match[0]
+    assert routine["prep"] != "machine", \
+        f"{routine['title']!r} is done and ticked by a program; the assistant can't run it"
     if not force and not routine.get("due"):
         return {"routine_id": routine_id, "title": routine.get("title"),
                 "ran": None, "skipped": "not due"}

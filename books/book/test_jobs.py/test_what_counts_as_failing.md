@@ -28,6 +28,9 @@ unknown  backup: last success 29.12.2026 03:20
 unknown  backup: last success 29.12.2026 03:20
 failing  backup: last run 30.12.2026 11:14 failed: exit 1, ConnectionError, NameResolutionError
 
-# Damaged lines are named, and the good ones still count
+# Awake for a while: the missed daily and weekly runs get an hour, a failed one counts at once
 
-works: ["unreadable line 'yesterday it was fine'", "unreadable line '2026-12-30T10:00:00\\tok\\t'", "unreadable last success 'soon'"]
+unknown  backup, awake 34 minutes: last success 29.12.2026 03:20
+unknown  week-prep, awake 34 minutes: last success 22.12.2026 23:20
+failing  backup, awake 34 minutes: last run 30.12.2026 10:50 failed: exit 1, ConnectionError, NameResolutionError
+failing  backup, awake 61 minutes: no success since 29.12.2026 03:20

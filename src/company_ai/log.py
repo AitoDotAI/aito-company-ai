@@ -760,7 +760,8 @@ EDITABLE_TODO_FIELDS = {"area", "title", "action_type", "status", "priority",
 
 
 def update_todo(client: AitoClient, todo_id: str, changes: dict,
-                as_of: date | None = None, append_detail: str | None = None) -> dict:
+                as_of: date | None = None, append_detail: str | None = None,
+                only_if=None) -> dict:
     """Edit a todo (the dashboard's edit form, the MCP tool). Validates each
     changed field against its enum/format and re-checks the calendar/pipeline
     due-date invariant, then writes ONLY the changed fields to that one row
@@ -771,6 +772,9 @@ def update_todo(client: AitoClient, todo_id: str, changes: dict,
     it. `changes["detail"]` still REPLACES; appending is the safe way for
     several lanes to add notes, because the version check makes two
     concurrent appends compose instead of one overwriting the other.
+
+    `only_if(row)` looks at the row each write is built on, and raises to call
+    the edit off: a decision made on an earlier read may no longer hold.
 
     Returns the todo as read back after the write: a success is proof the
     change persisted, not an echo of what was asked for."""
@@ -785,6 +789,8 @@ def update_todo(client: AitoClient, todo_id: str, changes: dict,
     contact_ids, deal_ids = _todo_link_ids(client)
 
     def build(row: dict) -> dict:
+        if only_if is not None:
+            only_if(row)
         current_owner = row.get("owner") or ""
         fields = {}
         for field, value in changes.items():

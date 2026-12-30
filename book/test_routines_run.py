@@ -186,3 +186,23 @@ def test_a_reckoning_date_never_back_dates_what_a_routine_writes(t: bt.TestCaseR
     t.tln(f"document noted_on is today, not the reckoning date: {doc['noted_on'] == today}")
     t.tln(f"routine last_done is today, not the reckoning date: {after['last_done'] == today}")
     assert doc["noted_on"] == today and after["last_done"] == today
+
+
+def test_the_assistant_never_runs_a_machine_routine(t: bt.TestCaseRun) -> None:
+    """A routine that a program ticks shows whether that program runs; a run by
+    the assistant would tick it and hide that (docs/21)."""
+    client = _client()
+    _load(client)
+    from company_ai import log
+    rid = log.add_routine(client, "The scheduled jobs are checked", "operations", "daily", prep="machine")["routine_id"]
+    for label, kw in (("due", {}), ("forced", {"force": True})):
+        res = routines.run_due(client, llm=ScriptedLLM([]), as_of=AS_OF, only=[rid], **kw)
+        t.tln(f"run_due, {label}: ran {res['count']}")
+        assert res["count"] == 0
+    try:
+        routines.run_routine(client, rid, llm=ScriptedLLM([]), as_of=AS_OF)
+        raise RuntimeError("the assistant ran it")
+    except AssertionError as e:
+        t.tln(f"run_routine: refused: {e}")
+    t.tln(f"last done: {_routine(client, rid).get('last_done')}")
+    assert not _routine(client, rid).get("last_done")

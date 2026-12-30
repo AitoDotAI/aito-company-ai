@@ -143,10 +143,13 @@ def test_what_counts_as_failing(t: bt.TestCaseRun) -> None:
         t.tln(f"{v['state']:8} {job}: {v['why']}")
         assert v["state"] == want
 
-    t.h1("Damaged lines are named, and the good ones still count")
-    v = jobs.judge("backup", "yesterday it was fine\n" + _runs((7.9, "ok", "")) + "2026-12-30T10:00:00\tok\t\n", "soon", since, NOW)
-    t.tln(f"{v['state']}: {v['bad']}")
-    assert v["state"] == W and len(v["bad"]) == 3
+    t.h1("Awake for a while: the missed daily and weekly runs get an hour, a failed one counts at once")
+    for minutes, job, text, want in ((34, "backup", _runs((32, "ok", "")), U), (34, "week-prep", _runs((180, "ok", "")), U),
+                                     (34, "backup", _runs((32, "ok", ""), (0.5, "fail", LOST)), F),
+                                     (61, "backup", _runs((32, "ok", "")), F)):
+        v = jobs.judge(job, text, None, since, NOW, awake_since=NOW - timedelta(minutes=minutes))
+        t.tln(f"{v['state']:8} {job}, awake {minutes} minutes: {v['why']}")
+        assert v["state"] == want
 
 
 # ---- the ticket ----
@@ -233,6 +236,48 @@ def test_a_closed_ticket(t: bt.TestCaseRun) -> None:
                 m.check("archived: it worked in between, then failed anew", 2, later)
 
 
+def test_a_failure_right_after_done(t: bt.TestCaseRun) -> None:
+    """Failed at 03:26, seen; done at 11:21, failed again at 11:25; the check comes at 12:20."""
+    client = _fresh()
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        m.ran("backup", *FAILED)
+        m.check("The ticket", 1)
+        log.update_todo(client, m.rows()[0]["todo_id"], {"status": "done"})
+        m.ran("backup", *FAILED, (-0.1, "fail", LOST))
+        m.check("The failure after it was closed is news", 2, NOW + timedelta(hours=1))
+
+
+def test_a_ticket_taken_while_the_check_runs(t: bt.TestCaseRun) -> None:
+    client = _fresh()
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        m.ran("backup", *FAILED)
+        m.check("The ticket", 1)
+        ticket = m.rows()[0]["todo_id"]
+        m.ran("backup", (0.2, "ok", ""))
+        real = jobs._row
+
+        def then_somebody_claims_it(client, todo_id):
+            row = real(client, todo_id)
+            log.claim_todo(client, todo_id, "core-a")
+            return row
+        jobs._row = then_somebody_claims_it
+        try:
+            m.check("Claimed between the check's read and its write: a note, no move", 1)
+        finally:
+            jobs._row = real
+        row = todos.one(client, ticket)
+        t.tln("  | " + row["detail"].split("\n\n")[-1])
+        assert (row["status"], row["owner"]) == ("ready", "core-a") and row["detail"].count("works again") == 1
+
+        t.h1("The note was written, but the machine stopped before it remembered")
+        known = m.dir / "backup.ticket"
+        known.write_text(known.read_text().replace('"works"', '"failing"'))
+        m.check("No second note", 1)
+        assert todos.one(client, ticket)["detail"] == row["detail"]
+
+
 def test_a_person_has_the_ticket(t: bt.TestCaseRun) -> None:
     client = _fresh()
     with tempfile.TemporaryDirectory() as d:
@@ -263,6 +308,30 @@ def test_trouble_with_one_job_does_not_hide_the_others(t: bt.TestCaseRun) -> Non
         m.ran("week-plan", (200, "ok", ""), (43, "fail", "exit 1, LLMError, HTTP 400"))
         report = m.check("A damaged record, ticket file and start time; the last job is really failing", 1)
         assert len(report.problems) == 3 and "week plan" in report.said[-1]
+        report = m.check("The next check: reported once, and kept aside", 1)
+        assert not report.problems
+        for p in sorted(m.dir.glob("*.bad")):
+            t.tln(f"  {p.name}: {p.read_text()!r}")
+
+    t.h1("One good line and two damaged ones")
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        good = _runs((7.9, "ok", ""))
+        (m.dir / "backup.log").write_text("yesterday it was fine\n" + good + "2026-12-30T10:00:00\tok\t\n")
+        (m.dir / "backup.ok").write_text("soon")
+        m.check("A dry run leaves them", 1, apply=False)
+        assert not list(m.dir.glob("*.bad"))
+        m.check("The good line still counts: no ticket", 1)
+        t.tln(f"  the record keeps the good line only: {(m.dir / 'backup.log').read_text() == good}")
+        assert (m.dir / "backup.log").read_text() == good
+
+    t.h1("A file the check can't open")
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        (m.dir / "last-check").mkdir()
+        m.ran("web-pull", *FAILED)
+        report = m.check("It is a problem, and the failing web pull is still found", 2)
+        assert len(report.problems) == 1 and "web pull" in report.said[-1]
 
     t.h1("The board can't be written for one job")
     client = _fresh()
@@ -312,6 +381,29 @@ def test_waking_up_files_no_pile_of_tickets(t: bt.TestCaseRun) -> None:
         m.check("Awake for four hours, and it doesn't come back: one ticket", 1, at("2026-12-31T05:20:00+02:00"))
 
 
+def test_waking_just_before_the_check(t: bt.TestCaseRun) -> None:
+    """Woke at 11:16; the missed check fired at once, and the usual one comes at
+    11:20, before the missed snapshot (due 03:30, last one 32 hours ago) has ended."""
+    client = _fresh()
+    with tempfile.TemporaryDirectory() as d:
+        m = _Machine(t, client, Path(d))
+        (m.dir / "last-check").write_text(_at(9) + "\n")
+        m.ran("backup", (32, "ok", ""))
+        m.check("11:16", 0, NOW - timedelta(minutes=4))
+        m.check("11:20", 0)
+        m.check("12:20, and there is still no snapshot", 1, NOW + timedelta(hours=1))
+
+
+def test_two_checks_at_once(t: bt.TestCaseRun) -> None:
+    with tempfile.TemporaryDirectory() as d:
+        with jobs._alone(Path(d), True):
+            try:
+                jobs.check(None, Path(d), NOW, apply=True)
+                raise RuntimeError("a second check ran")
+            except SystemExit as e:
+                t.tln(str(e))
+
+
 # ---- where it runs, and showing that it does ----
 
 def test_the_check_is_pinned_and_seen(t: bt.TestCaseRun) -> None:
@@ -332,6 +424,11 @@ def test_the_check_is_pinned_and_seen(t: bt.TestCaseRun) -> None:
         for _ in range(2):
             said = jobs.setup(client, tmp, "ours/db/x")
         t.tln(f"set up twice: {said[0]}; routines: {client.count('routines')}")
+        assert client.count("routines") == 1
+        for p in tmp.iterdir():
+            p.unlink()                              # git clean -fdx
+        jobs.setup(client, tmp, "ours/db/x")
+        t.tln(f"set up again after losing its files; routines: {client.count('routines')}")
         assert client.count("routines") == 1
         jobs.require_pinned(tmp, "ours/db/x")
         refused("another instance", "theirs/db/y")

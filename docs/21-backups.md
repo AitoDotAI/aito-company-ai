@@ -129,9 +129,11 @@ keeps **one board ticket per failing job**.
   ticket.
 - After the machine was off or asleep, the first check judges only failed runs.
   The missed timers fire on waking and get until the next check; the hourly
-  compaction gets its four hours from waking.
+  compaction gets its four hours from waking. A sleep under 3.5 hours isn't
+  noticed as one; the jobs' own limits are longer than that.
 - What can't be read or written is a problem: the other jobs are still checked,
-  and the check itself exits non-zero.
+  and the check itself exits non-zero. A damaged line or file is reported once
+  and moved to `<name>.bad`.
 
 **Setting it up**, once per machine, from the checkout the other timers use. The
 units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path:
@@ -152,8 +154,12 @@ The dry run doesn't show that the unit's path is right; the last two lines do.
 
 **Is the check itself running?** The routine "The scheduled jobs are checked" is
 ticked once a day by a check without problems. If it is overdue on the Routines
-board, failing jobs are not being reported. Nothing is reported while the
-machine is off.
+board, failing jobs are not being reported: it is overdue once a whole day has
+passed without a good check. Nothing is reported while the machine is off.
+
+`.jobs/` is ignored by git, so `git clean -fdx` deletes it: the records, the pin
+and the known tickets. Run `--setup` again after that; it finds the routine by its
+title, and open tickets are found on the board.
 
 ## The second plane: off-box
 

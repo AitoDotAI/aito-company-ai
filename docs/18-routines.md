@@ -21,6 +21,8 @@ with an optional **agentic prep**. Two halves:
      ("draft openers via `opener_context`, build the import list…"). Every
      candidate and probability is Aito's.
    - `brief` — the week-prep prompt (defers to `prompts/week-prep.md`).
+   - `machine` — a program does it and ticks it (the check of the scheduled
+     jobs, docs/21); the assistant never runs it.
    - `none` — the routine's own prompt template, a plain reminder.
 
 ## Surfaces
