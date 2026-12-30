@@ -137,8 +137,9 @@ keeps **one board ticket per failing job**.
 
 **Setting it up**, once per machine, from the checkout the other timers use. The
 units in `ops/systemd` say `%h/aito-company-ai`; the `sed` puts in this path.
-Deploy the app first: an older one doesn't know a routine that a program ticks
-(kind `machine`), and its Run button would let the assistant tick it.
+Deploy the app first, or don't press Run on this routine until it is deployed: an
+older app doesn't know a routine that a program ticks (kind `machine`), so Run
+would let the assistant tick it and hide a stopped check for that day.
 
 ```
 ops/jobs-check.sh --setup        # pins the instance, adds the routine below
