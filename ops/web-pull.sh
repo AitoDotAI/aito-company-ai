@@ -17,5 +17,9 @@ export NIX_PATH="${NIX_PATH:-nixpkgs=flake:nixpkgs:/nix/var/nix/profiles/per-use
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export COMPANY_AI_ENV="${COMPANY_AI_ENV:-.env.aito}"
 
+# one day by hand is not the daily run
+name=web-pull
+[ $# -eq 0 ] || name=web-pull-by-hand
+
 cd "$REPO"
-exec nix-shell "$REPO/shell.nix" --run "uv run company-ai pull-web $*"
+exec "$REPO/ops/job.sh" "$name" nix-shell "$REPO/shell.nix" --run "uv run company-ai pull-web $*"

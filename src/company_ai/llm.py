@@ -24,6 +24,7 @@ from typing import Protocol
 import requests
 
 from .config import Config
+from .net import patiently
 
 
 class LLMError(RuntimeError):
@@ -89,9 +90,8 @@ class OpenAICompatClient:
         if not self.api_key:
             raise LLMError("no LLM api key: set COMPANY_AI_LLM_API_KEY in the env file "
                            "(the LLM surfaces need it; Aito access is separate)")
-        response = requests.post(self._url(),
-                                 headers={"Authorization": f"Bearer {self.api_key}"},
-                                 json=body, timeout=120)
+        response = patiently(lambda: requests.post(
+            self._url(), headers={"Authorization": f"Bearer {self.api_key}"}, json=body, timeout=120))
         return _message(response, self.model)
 
     def complete(self, system: str, user: str, max_tokens: int = 2000) -> str:
@@ -130,8 +130,8 @@ class AzureOpenAIClient:
         if not (self.endpoint and self.deployment):
             raise LLMError("Azure OpenAI needs an endpoint and a deployment "
                            "(REACT_APP_OPENAI_MODEL_URL / _DEPLOYMENT)")
-        response = requests.post(self.url, headers={"api-key": self.api_key},
-                                 json=body, timeout=120)
+        response = patiently(lambda: requests.post(
+            self.url, headers={"api-key": self.api_key}, json=body, timeout=120))
         return _message(response, self.deployment or self.model)
 
     def complete(self, system: str, user: str, max_tokens: int = 2000) -> str:

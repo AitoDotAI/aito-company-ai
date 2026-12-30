@@ -92,6 +92,17 @@ those. Aito core is measuring how listings
 degrade after N writes without a compaction; if an hour proves too long for a
 busy table, shorten the timer.
 
+### When the network is gone
+
+Every scheduled job here (snapshot, compactions, web pull, week prep and plan,
+off-box backup, routines) starts through `ops/job.sh`, which lets it wait for a
+lost network. A request that couldn't connect at all (name lookup, refused,
+connect timeout) never arrived, so it is safe to send again, an insert too. The
+job gets 5 minutes without a connection in all, however many requests it makes
+(`COMPANY_AI_CONNECT_WAIT_S`, `src/company_ai/net.py`); then it fails as before.
+A connection lost later isn't retried here. Outside the jobs nothing waits: the
+app and the MCP server fail at once.
+
 ## The second plane: off-box
 
 An env snapshot is a branch **inside the instance**. It undoes a bad write; it

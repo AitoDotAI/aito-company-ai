@@ -14,6 +14,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from .net import patiently
+
 # A gateway in front of an instance can answer 502/503/504 for a request the
 # engine never saw, or saw and finished. Only requests that are safe to apply
 # twice are retried: `_modify` updates (setting the same values again) and
@@ -151,16 +153,19 @@ class AitoClient:
         _count_write(method, path, body)
         gate = _gate(method, path)
         for attempt in range(_RETRIES + 1 if idempotent else 1):
-            if gate is not None:
-                gate.acquire()
-            try:
-                response = _SESSION.request(
-                    method, f"{base or self.base_url}{path}", json=body, headers=headers,
-                    timeout=self.timeout
-                )
-            finally:
+            def send():
+                # the gate is taken per try, so a job waiting for the network holds nobody up
                 if gate is not None:
-                    gate.release()
+                    gate.acquire()
+                try:
+                    return _SESSION.request(
+                        method, f"{base or self.base_url}{path}", json=body, headers=headers,
+                        timeout=self.timeout
+                    )
+                finally:
+                    if gate is not None:
+                        gate.release()
+            response = patiently(send)
             if response.status_code not in _TRANSIENT or attempt == _RETRIES or not idempotent:
                 break
             time.sleep(_BACKOFF_S * (attempt + 1))

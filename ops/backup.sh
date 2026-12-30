@@ -18,6 +18,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export COMPANY_AI_ENV="${COMPANY_AI_ENV:-.env.aito}"
 
 kind="${1:-daily}"
+name=backup
+[ "$kind" = daily ] || name="backup-$kind"
 
 cd "$REPO"
-exec nix-shell "$REPO/shell.nix" --run "uv run company-ai backup --kind '$kind'"
+exec "$REPO/ops/job.sh" "$name" nix-shell "$REPO/shell.nix" --run "uv run company-ai backup --kind '$kind'"
