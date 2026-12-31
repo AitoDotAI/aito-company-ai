@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import clock
-from . import catalog, deals, decisions, documents, experiments, funnels, scorer, schema, sheets, todos
+from . import catalog, deals, decisions, documents, experiments, funnels, scorer, schema, sheets, todos, turns
 from . import log as logbook
 from .analytics import SEGMENT_DIMENSIONS, segment_360
 from .aito import AitoClient
@@ -64,6 +64,19 @@ def _guarded(fn):
         print(f"[api] request failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         traceback.print_exc()
         return JSONResponse({"error": str(exc)}, status_code=500)
+
+
+async def _write(fn):
+    """`_guarded` for an `async def` route. A route has to be async to read the
+    request's body, but then anything that waits would hold up every other
+    request; so it runs in a thread, and writes take turns (turns.py)."""
+    return await turns.write(_guarded, fn)
+
+
+async def _read(fn):
+    """The same for an `async def` route that writes nothing, or that asks a
+    language model."""
+    return await turns.read(_guarded, fn)
 
 
 def request_identity(config: Config, headers, resolve) -> dict | None:
@@ -243,32 +256,32 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/todos")
     async def todos_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_todo(client(), **body))
+        return await _write(lambda: logbook.add_todo(client(), **body))
 
     @app.patch("/api/todos/{todo_id}")
     async def todos_update(todo_id: str, request: Request):
         changes = await request.json()
-        return _guarded(lambda: logbook.update_todo(client(), todo_id, changes))
+        return await _write(lambda: logbook.update_todo(client(), todo_id, changes))
 
     @app.post("/api/todos/{todo_id}/complete")
     async def todos_complete(todo_id: str, request: Request):
         body = await request.json() if await request.body() else {}
-        return _guarded(lambda: logbook.complete_todo(client(), todo_id, **body))
+        return await _write(lambda: logbook.complete_todo(client(), todo_id, **body))
 
     @app.post("/api/todos/{todo_id}/archive")
     async def todos_archive(todo_id: str):
-        return _guarded(lambda: logbook.archive_todo(client(), todo_id))
+        return await _write(lambda: logbook.archive_todo(client(), todo_id))
 
     @app.post("/api/todos/reorder")
     async def todos_reorder(request: Request):
         body = await request.json()
-        return _guarded(lambda: {"reordered": logbook.reorder_todos(client(), body["ids"])})
+        return await _write(lambda: {"reordered": logbook.reorder_todos(client(), body["ids"])})
 
     @app.post("/api/todos/classify")
     async def todos_classify(request: Request):
         from . import classify
         body = await request.json()
-        return _guarded(lambda: classify.classify_todo(
+        return await _read(lambda: classify.classify_todo(
             client(), body.get("title", ""), body.get("given")).derived)
 
     # ---- Documents (the knowledge store the agent grounds on, docs/25) ----
@@ -285,30 +298,30 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/documents")
     async def documents_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_document(client(), **body))
+        return await _write(lambda: logbook.add_document(client(), **body))
 
     @app.patch("/api/documents/{doc_id}")
     async def documents_update(doc_id: str, request: Request):
         changes = await request.json()
-        return _guarded(lambda: logbook.update_document(client(), doc_id, changes))
+        return await _write(lambda: logbook.update_document(client(), doc_id, changes))
 
     @app.post("/api/documents/classify")
     async def documents_classify(request: Request):
         from . import classify
         body = await request.json()
-        return _guarded(lambda: classify.classify_document(
+        return await _read(lambda: classify.classify_document(
             client(), body.get("title", ""), body.get("given")).derived)
 
     @app.post("/api/documents/context")
     async def documents_context(request: Request):
         from . import classify
         body = await request.json()
-        return _guarded(lambda: classify.document_context(
+        return await _read(lambda: classify.document_context(
             client(), body.get("title", ""), body.get("company")).derived)
 
     @app.delete("/api/documents/{doc_id}")
-    def documents_delete(doc_id: str):
-        return _guarded(lambda: logbook.delete_document(client(), doc_id))
+    async def documents_delete(doc_id: str):
+        return await _write(lambda: logbook.delete_document(client(), doc_id))
 
     # ---- Account facts (docs/39) ----
     @app.get("/api/facts")
@@ -364,12 +377,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/facts")
     async def facts_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_fact(client(), **body))
+        return await _write(lambda: logbook.add_fact(client(), **body))
 
     @app.post("/api/facts/supersede")
     async def facts_supersede(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.supersede_fact(client(), body["old_id"], body["new_id"]))
+        return await _write(lambda: logbook.supersede_fact(client(), body["old_id"], body["new_id"]))
 
     # ---- Users & assignments (the small team, docs/27) ----
     def current_user(request: Request) -> dict | None:
@@ -476,12 +489,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/users")
     async def users_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_user(client(), **body))
+        return await _write(lambda: logbook.add_user(client(), **body))
 
     @app.patch("/api/users/{user_id}")
     async def users_update(user_id: str, request: Request):
         changes = await request.json()
-        return _guarded(lambda: logbook.update_user(client(), user_id, changes))
+        return await _write(lambda: logbook.update_user(client(), user_id, changes))
 
     @app.get("/api/assignments")
     def assignments_list(entity: str | None = None):
@@ -494,7 +507,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/assignments")
     async def assignments_set(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.set_assignment(
+        return await _write(lambda: logbook.set_assignment(
             client(), body["entity"], body["entity_id"], body.get("user_id")))
 
     @app.get("/api/my-work")
@@ -533,11 +546,11 @@ def create_app(config: Config | None = None) -> FastAPI:
         body = await request.json()
         # returns the plaintext ONCE — the client must show + let the operator copy
         # it now; it is never stored and cannot be retrieved again.
-        return _guarded(lambda: logbook.add_token(client(), body["label"]))
+        return await _write(lambda: logbook.add_token(client(), body["label"]))
 
     @app.delete("/api/tokens/{token_id}")
-    def tokens_revoke(token_id: str):
-        return _guarded(lambda: logbook.revoke_token(client(), token_id))
+    async def tokens_revoke(token_id: str):
+        return await _write(lambda: logbook.revoke_token(client(), token_id))
 
     # ---- Data sheets (raw rows of any table, incl. old/closed cases) ----
     @app.get("/api/tables")
@@ -570,9 +583,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         body = await request.json()
         profiles = body.get("profiles") or []
         assert isinstance(profiles, list) and len(profiles) <= 500, "profiles: a list of at most 500"
-        from starlette.concurrency import run_in_threadpool
-        return await run_in_threadpool(
-            lambda: _guarded(lambda: {"results": deals.pwin_many(client(), profiles)}))
+        return await _read(lambda: {"results": deals.pwin_many(client(), profiles)})
 
     @app.get("/api/who-to-reach")
     def who_to_reach_route():
@@ -669,7 +680,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         """Create a company entity (the note editor's 'new company' button).
         Idempotent on the name slug, so it doubles as ensure-exists."""
         body = await request.json()
-        return _guarded(lambda: logbook.add_company(client(), body["name"]))
+        return await _write(lambda: logbook.add_company(client(), body["name"]))
 
     @app.post("/api/contacts")
     async def contacts_create(request: Request):
@@ -684,7 +695,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 logbook.add_company(client(), company)   # ensure the link target
             row = logbook.add_contact(client(), **body)
             return {"id": row["contact_id"], "name": row["name"], "company": row["company"]}
-        return _guarded(create)
+        return await _write(create)
 
     # ---- Smart search (unified index over content; Aito text-match ranking,
     # learned by clicks). Serving logs impressions server-side (docs/23, A+C). ----
@@ -706,19 +717,19 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def search_click(request: Request):
         from . import search
         body = await request.json()
-        return _guarded(lambda: search.record_click(
+        return await _write(lambda: search.record_click(
             client(), body["context_id"], body["item_id"]))
 
     @app.post("/api/search/mark")
     async def search_mark(request: Request):
         from . import search
         body = await request.json()
-        return _guarded(lambda: search.mark_item(
+        return await _write(lambda: search.mark_item(
             client(), body["context_id"], body["item_id"],
             used=body.get("used"), flagged_wrong=body.get("flagged_wrong")))
 
     @app.post("/api/search/reindex")
-    def search_reindex():
+    def search_reindex():      # takes no turn: it is long, and would hold up every write
         from . import search, embed
         return _guarded(lambda: search.build_index(client(), embed=embed.embedder(config)))
 
@@ -747,13 +758,13 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def chats_save(cid: str, request: Request):
         body = await request.json()
         from . import chats
-        return _guarded(lambda: chats.save_chat(client(), cid, body.get("title"),
-                                                body.get("msgs"), body.get("updated")))
+        return await _write(lambda: chats.save_chat(client(), cid, body.get("title"),
+                                                  body.get("msgs"), body.get("updated")))
 
     @app.delete("/api/chats/{cid}")
-    def chats_delete(cid: str):
+    async def chats_delete(cid: str):
         from . import chats
-        return _guarded(lambda: chats.remove_chat(client(), cid))
+        return await _write(lambda: chats.remove_chat(client(), cid))
 
     # ---- Change log (audit of what was created / updated / done / won / lost) ----
     @app.get("/api/changelog")
@@ -785,7 +796,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                            "predictions on the other views are unaffected.")
                 return JSONResponse({"error": message, "llm_unavailable": True}, status_code=503)
             return {"reply": turn.reply, "trace": turn.trace, "rounds": turn.rounds}
-        return _guarded(go)
+        return await _read(go)
 
     # ---- Segment 360 ----
     @app.get("/api/dimensions")
@@ -842,12 +853,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/events")
     async def events_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_event(client(), **body))
+        return await _write(lambda: logbook.add_event(client(), **body))
 
     @app.post("/api/events/{event_id}/decide")
     async def events_decide(event_id: str, request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.decide_event(client(), event_id, **body))
+        return await _write(lambda: logbook.decide_event(client(), event_id, **body))
 
     # ---- Routines (recurring agentic tasks) ----
     @app.get("/api/routines")
@@ -858,16 +869,16 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/routines")
     async def routines_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_routine(client(), **body))
+        return await _write(lambda: logbook.add_routine(client(), **body))
 
     @app.patch("/api/routines/{routine_id}")
     async def routines_update(routine_id: str, request: Request):
         changes = await request.json()
-        return _guarded(lambda: logbook.update_routine(client(), routine_id, changes))
+        return await _write(lambda: logbook.update_routine(client(), routine_id, changes))
 
     @app.post("/api/routines/{routine_id}/tick")
-    def routines_tick(routine_id: str):
-        return _guarded(lambda: logbook.tick_routine(client(), routine_id))
+    async def routines_tick(routine_id: str):
+        return await _write(lambda: logbook.tick_routine(client(), routine_id))
 
     @app.post("/api/routines/{routine_id}/prepare")
     async def routines_prepare(routine_id: str, request: Request):
@@ -879,7 +890,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                      if r["routine_id"] == routine_id]
             assert match, f"unknown routine_id {routine_id!r}"
             return routines.prepare(c, match[0]).derived
-        return _guarded(go)
+        return await _read(go)
 
     @app.post("/api/routines/{routine_id}/run")
     def routines_run(routine_id: str):
@@ -917,22 +928,22 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/materials")
     async def materials_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_material(client(), **body))
+        return await _write(lambda: logbook.add_material(client(), **body))
 
     @app.post("/api/channels")
     async def channels_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_channel(client(), **body))
+        return await _write(lambda: logbook.add_channel(client(), **body))
 
     @app.post("/api/posts")
     async def posts_create(request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.add_post(client(), **body))
+        return await _write(lambda: logbook.add_post(client(), **body))
 
     @app.post("/api/posts/{post_id}/result")
     async def posts_result(post_id: str, request: Request):
         body = await request.json()
-        return _guarded(lambda: logbook.log_post_result(client(), post_id, **body))
+        return await _write(lambda: logbook.log_post_result(client(), post_id, **body))
 
     # ---- liveness (container / load-balancer health probe). Deliberately does
     # NOT touch Aito: it answers whether the web process is up, not whether the

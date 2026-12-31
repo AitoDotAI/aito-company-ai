@@ -75,7 +75,8 @@ def _count_write(method: str, path: str, body) -> None:
     else:
         table = path.removeprefix("/api/v2/data/").split("/")[0]
     if table:
-        WRITES[table] = WRITES.get(table, 0) + 1
+        with _pool_lock:
+            WRITES[table] = WRITES.get(table, 0) + 1
 
 
 def _gate(method: str, path: str):

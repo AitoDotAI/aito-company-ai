@@ -17,6 +17,8 @@ calling the same tools, now over HTTPS instead of stdio. Rule 2 still owns every
 number (the tools are the same Aito-backed queries).
 """
 
+import functools
+
 from mcp.server.auth import routes as _auth_routes
 from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.settings import (
@@ -28,7 +30,7 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
-from . import confirm
+from . import confirm, turns
 from .lookups import Lookups, is_master
 from .mcpoauth import OAuthProvider
 from .server import mcp
@@ -119,9 +121,37 @@ def limit_registration(app):
     return wrapped
 
 
+# Tools that write nothing an earlier write could change, so they need not take
+# turns (turns.py). A tool that isn't here takes turns: a new one is safe, if
+# slower. `run_routine` asks the language model, which may take a minute.
+READS = {
+    "account_sheet", "briefing", "classify_todo", "company_detail", "company_list",
+    "deal_pipeline", "decision_scorecard", "document_diary", "document_read", "document_topics",
+    "documents_list", "engagement_kpis", "experiment_board", "fact_ledger", "flow_board", "funnel",
+    "graph_questions", "graph_search", "harvest_queue", "list_channels", "list_facts",
+    "list_materials", "list_posts", "list_users", "my_work", "opener_context",
+    "overdue_commitments", "predict", "prepare_routine", "recent_changes", "relate",
+    "routines_board", "run_routine", "score_post", "search", "segment_360", "tech_tree",
+    "todo_read", "todos_area", "todos_now", "unanswered_accounts", "waiting_list", "web_digest",
+    "web_kpis", "web_paths", "web_paths_to", "web_traffic", "what_changed", "who_to_call",
+    "who_to_reach",
+}
+
+
+def _off_the_loop(name, tool):
+    """The SDK calls a plain `def` tool on the event loop, where one slow query
+    would hold up the dashboard and every other request."""
+    run = turns.read if name in READS else turns.write
+
+    @functools.wraps(tool)
+    async def threaded(*args, **kwargs):
+        return await run(tool, *args, **kwargs)
+    return threaded
+
+
 def _harden():
-    """Shared setup for both build paths: drop the destructive tools and relax
-    DNS-rebinding host protection (this endpoint is public, proxy-fronted, and
+    """Shared setup for both build paths: drop the destructive tools, run the
+    others in worker threads, and relax DNS-rebinding host protection (this endpoint is public, proxy-fronted, and
     bearer/OAuth-gated — the localhost-only default would reject the real Host
     header behind the deployment's proxy)."""
     for name in REMOTE_DENY:
@@ -129,6 +159,9 @@ def _harden():
             mcp._tool_manager.remove_tool(name)
         except Exception:
             pass  # already absent — nothing to remove
+    for tool in mcp._tool_manager.list_tools():
+        if not tool.is_async:       # so a second build doesn't wrap it again
+            tool.fn, tool.is_async = _off_the_loop(tool.name, tool.fn), True
     mcp.settings.transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=False)
     # clear any auth left on the shared instance from a prior build (tests build
