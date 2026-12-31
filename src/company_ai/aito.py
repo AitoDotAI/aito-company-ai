@@ -103,7 +103,15 @@ _LOG = logging.getLogger(__name__)
 
 
 class AitoError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+def no_such_table(e: Exception, table: str) -> bool:
+    """Aito answered, and the answer is that `table` doesn't exist: 404 with
+    "<table> not found" (seen on v2.14.3). Any other error says nothing about it."""
+    return isinstance(e, AitoError) and e.status == 404 and f'"{table} not found"' in str(e)
 
 
 def read_all(client, table: str, key: str, where: dict | None = None,
@@ -179,7 +187,8 @@ class AitoClient:
                           "status": response.status_code,
                           "body": body if isinstance(body, dict) else None})
         if response.status_code >= 400:
-            raise AitoError(f"{method} {path} -> {response.status_code}: {response.text}")
+            raise AitoError(f"{method} {path} -> {response.status_code}: {response.text}",
+                            response.status_code)
         size = len(getattr(response, "content", b"") or b"")
         if path == "/api/v2/_query" and size > WARN_ANSWER_BYTES:
             # table and shape only: a `where` can carry ticket or customer text

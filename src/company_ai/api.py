@@ -30,7 +30,7 @@ from . import log as logbook
 from .analytics import SEGMENT_DIMENSIONS, segment_360
 from .aito import AitoClient
 from .config import Config
-from .lookups import STORE_TIMEOUT, Lookups
+from .lookups import RETRY_AFTER, STORE_TIMEOUT, Lookups, StoreUnavailable
 
 WEB_DIST = Path(__file__).parent / "web_dist"  # the built React app (vite build)
 
@@ -96,14 +96,22 @@ def request_identity(config: Config, headers, resolve) -> dict | None:
     operator = {"user_id": None, "name": op or "operator", "email": op,
                 "role": "operator", "active": True}
     if email:
-        user = resolve(email)
+        try:
+            user = resolve(email)
+        except Exception:
+            if email != op:
+                raise
+            user = None             # the configured operator is known without asking
         if user:
             return user
         if op and email == op:      # the configured operator, even pre-seeding
             return operator
         return None                 # authenticated but unmapped → guest
     if op and config.dev_operator and is_local_instance(config.instance_url):
-        return resolve(op) or operator
+        try:
+            return resolve(op) or operator
+        except Exception:
+            return operator
     return None
 
 
@@ -152,7 +160,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
             def _identify(headers) -> str | None:
                 who = request_identity(config, headers,
-                                       lambda email: users_mod.resolve(_quick(), email, slow_is_error=True))
+                                       lambda email: users_mod.resolve(_quick(), email, must_know=True))
                 return who["email"].strip().lower() if who and who.get("email") else None
 
             def _is_active(email: str) -> bool:
@@ -456,7 +464,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         from . import users as users_mod
         quick = AitoClient(config.instance_url, config.api_key, STORE_TIMEOUT)
         who = request_identity(config, request.headers,
-                               lambda email: users_mod.resolve(quick, email, slow_is_error=True))
+                               lambda email: users_mod.resolve(quick, email, must_know=True))
         return (who or {}).get("role")
 
     @app.middleware("http")
@@ -465,14 +473,15 @@ def create_app(config: Config | None = None) -> FastAPI:
         if any(m == method and rx.match(path) for m, rx in _OPERATOR_ONLY):
             try:
                 role = (await people.ask(_role, request))[1]
-            except TimeoutError:
+            except StoreUnavailable:
                 # the configured operator is known without asking, and must be able
                 # to end connections just then
                 role = (request_identity(config, request.headers, lambda email: None) or {}).get("role")
                 if role != "operator":
                     return JSONResponse(
                         {"error": "can't check who you are right now, because the database "
-                                  "is slow. Try again in a moment."}, status_code=503)
+                                  "doesn't answer. Try again in a moment."},
+                        status_code=503, headers=RETRY_AFTER)
             except Exception:
                 role = None
             if role != "operator":
