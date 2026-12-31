@@ -5,7 +5,9 @@ for everybody else either. Offline.
 """
 
 import asyncio
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import re
@@ -575,8 +577,39 @@ def test_an_approval_that_cannot_be_saved(t: bt.TestCaseRun) -> None:
             down["now"] = False
             second = press()
     t.tln(f"while it is down -> {first.status_code} {re.sub('<[^>]+>', ' ', first.text.split('</h1>')[-1]).strip()}")
+    again = first.headers.get("set-cookie", "")
+    same = again.split(";")[0] == authz.headers["set-cookie"].split(";")[0]
+    t.tln(f"the cookie is given again: {same}, {'; '.join(again.split('; ')[1:])}")
+    assert again == authz.headers["set-cookie"]
     t.tln(f"pressed again    -> {second.status_code}, code: {bool(_code(second))}")
     assert (first.status_code, _code(first), second.status_code) == (503, None, 303) and _code(second)
+
+
+async def test_the_log_says_why(t: bt.TestCaseRun) -> None:
+    """One line for each question that got no answer: what was asked and the kind of
+    trouble. Nothing from the caller or the database is in it."""
+    def _is_user(email):
+        raise aito.AitoError(f"POST /x -> 401: key refused for {email}", 401)
+    look, err = lookups.Lookups(), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        for _ in range(3):
+            try:
+                await look.ask(_is_user, "a@example.com\n[fake] line", key="a")
+            except lookups.StoreUnavailable:
+                pass
+    t.tln(f"asked three times in a row: {err.getvalue().splitlines()}")
+    assert len(err.getvalue().splitlines()) == 1 and "401" in err.getvalue() and "example" not in err.getvalue()
+
+
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
+def test_a_token_in_other_letters_is_only_wrong(t: bt.TestCaseRun) -> None:
+    for name, cfg in (("with sign-in", _cfg()), ("tokens only", dataclasses.replace(_cfg(), public_url=""))):
+        with TestClient(create_app(cfg), raise_server_exceptions=False) as c:
+            out = [c.post("/mcp", json=_INIT, headers={
+                b"Authorization": b"Bearer " + token, b"Accept": _ACC.encode()}).status_code
+                for token in ("väärä".encode(), "väärä".encode("latin-1"))]
+        t.tln(f"{name:14} -> {out}")
+        assert out == [401, 401], name
 
 
 async def test_remembered_failures_are_few(t: bt.TestCaseRun) -> None:

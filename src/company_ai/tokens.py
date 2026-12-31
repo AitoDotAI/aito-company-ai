@@ -17,6 +17,7 @@ import hashlib
 import hmac
 
 from .aito import AitoClient, AitoError, no_such_table
+from .lookups import is_master
 
 
 def hash_token(secret: str) -> str:
@@ -42,7 +43,7 @@ def verify(client: AitoClient, presented: str, master: str | None = None) -> boo
     a connector that is refused can drop its sign-in."""
     if not presented:
         return False
-    if master and hmac.compare_digest(presented, master):
+    if is_master(presented, master or ""):
         return True
     digest = hash_token(presented)
     try:

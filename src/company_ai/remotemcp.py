@@ -18,7 +18,6 @@ number (the tools are the same Aito-backed queries).
 """
 
 import functools
-import sys
 
 from mcp.server.auth import routes as _auth_routes
 from mcp.server.auth.provider import ProviderTokenVerifier
@@ -77,7 +76,7 @@ class BearerAuth:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
-        auth = headers.get(b"authorization", b"").decode()
+        auth = headers.get(b"authorization", b"").decode(errors="replace")
         token = auth[7:] if auth[:7].lower() == "bearer " else ""
         if not (is_master(token, self._master)
                 or (await self._named.ask(self._verify, token))[1]):
@@ -105,11 +104,9 @@ class TryAgain:
             await send(message)
         try:
             await self.app(scope, receive, watched)
-        except StoreUnavailable as e:
+        except StoreUnavailable:       # logged where it was asked (lookups.py)
             if started or scope["type"] != "http":
                 raise
-            print(f"[remote-mcp] {scope['path']} -> 503, the database didn't answer: {e}",
-                  file=sys.stderr, flush=True)
             response = JSONResponse(
                 {"error": "temporarily_unavailable",
                  "error_description": "the database doesn't answer; try again in a moment"},

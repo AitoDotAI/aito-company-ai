@@ -9,10 +9,12 @@ destructive tools absent from the remote surface (they stay on local stdio).
 
 import dataclasses
 import json
+from unittest import mock
 
 import booktest as bt
 from fastapi.testclient import TestClient
 
+from book.test_remote_mcp_oauth import nobody
 from company_ai.api import create_app
 from company_ai.config import Config
 
@@ -45,6 +47,7 @@ def test_fail_closed_without_token(t: bt.TestCaseRun) -> None:
     assert r.status_code != 200
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_bearer_gate(t: bt.TestCaseRun) -> None:
     app = create_app(_cfg(TOKEN))
     with TestClient(app) as c:
@@ -61,6 +64,7 @@ def test_bearer_gate(t: bt.TestCaseRun) -> None:
     assert no_auth.status_code == 401 and wrong.status_code == 401 and ok.status_code == 200
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_graph_tools_sit_behind_the_same_gate(t: bt.TestCaseRun) -> None:
     """graph_search and company_detail return people and their roles, which
     is personal data. They are behind the one bearer gate like every other

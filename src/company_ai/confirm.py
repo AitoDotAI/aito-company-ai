@@ -44,6 +44,12 @@ def _cookie(request_id: str) -> str:
     return "connect_" + hashlib.sha256(request_id.encode()).hexdigest()[:16]
 
 
+def _cookie_header(request_id: str, p: dict, provider, issuer: str) -> str:
+    return (f"{_cookie(request_id)}={p['browser']}; Path=/authorize; "
+            f"Max-Age={int(provider.PENDING_TTL)}; HttpOnly; SameSite=Lax"
+            + ("; Secure" if issuer.startswith("https://") else ""))
+
+
 def _form_token(p: dict, email: str) -> str:
     """Only the page shown to this person for this request carries it."""
     return hmac.new(p["form_key"].encode(), email.encode(), hashlib.sha256).hexdigest()
@@ -52,8 +58,6 @@ def _form_token(p: dict, email: str) -> str:
 def remember_browser(app, provider, issuer: str):
     """Give the browser that called /authorize a cookie for its request; the
     confirmation page works only in that browser."""
-    secure = "; Secure" if issuer.startswith("https://") else ""
-
     async def wrapped(scope, receive, send):
         async def send_with_cookie(message):
             if message["type"] == "http.response.start":
@@ -61,8 +65,7 @@ def remember_browser(app, provider, issuer: str):
                 if location.startswith(PATH + "?"):
                     request_id = parse_qs(urlsplit(location).query)["request"][0]
                     p = provider.pending(request_id)
-                    cookie = (f"{_cookie(request_id)}={p['browser']}; Path=/authorize; "
-                              f"Max-Age={int(provider.PENDING_TTL)}; HttpOnly; SameSite=Lax{secure}")
+                    cookie = _cookie_header(request_id, p, provider, issuer)
                     message = {**message, "headers": [
                         *message["headers"], (b"set-cookie", cookie.encode())]}
             await send(message)
@@ -139,8 +142,11 @@ def route(provider, issuer: str, identify, on_approve) -> Route:
             except BaseException as e:
                 provider.answer_failed(p)
                 if isinstance(e, StoreUnavailable):
-                    return refuse("Your approval couldn't be saved, because the database doesn't "
+                    page = refuse("Your approval couldn't be saved, because the database doesn't "
                                   "answer. Go back and press Connect again in a moment.", 503)
+                    # the request got its full time again, so its cookie does too
+                    page.headers["set-cookie"] = _cookie_header(request_id, p, provider, issuer)
+                    return page
                 raise
             if provider.pending(request_id) is not p:
                 return refuse("The operator ended your connections meanwhile. "

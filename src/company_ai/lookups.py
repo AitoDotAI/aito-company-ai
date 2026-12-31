@@ -8,6 +8,7 @@ that share the default pool still get theirs.
 import asyncio
 import contextvars
 import hmac
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -86,4 +87,6 @@ class Lookups:
         except (OSError, AitoError) as e:      # OSError: also a timeout, and all of requests' errors
             # the kind only: the text can hold an address or the database's words
             kind = type(e).__name__ + (f" {e.status}" if getattr(e, "status", None) else "")
+            print(f"[lookups] {getattr(fn, '__name__', 'a question')}: Aito couldn't be asked ({kind})",
+                  file=sys.stderr, flush=True)
             raise StoreUnavailable(kind) from e
