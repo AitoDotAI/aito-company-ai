@@ -127,8 +127,8 @@ def limit_registration(app):
 READS = {
     "account_sheet", "briefing", "classify_todo", "company_detail", "company_list",
     "deal_pipeline", "decision_scorecard", "document_diary", "document_read", "document_topics",
-    "documents_list", "engagement_kpis", "experiment_board", "fact_ledger", "flow_board", "funnel",
-    "graph_questions", "graph_search", "harvest_queue", "list_channels", "list_facts",
+    "documents_list", "engagement_kpis", "experiment_board", "fact_ledger", "find_todos", "flow_board",
+    "funnel", "graph_questions", "graph_search", "harvest_queue", "list_channels", "list_facts",
     "list_materials", "list_posts", "list_users", "my_work", "opener_context",
     "overdue_commitments", "predict", "prepare_routine", "recent_changes", "relate",
     "routines_board", "run_routine", "score_post", "search", "segment_360", "tech_tree",

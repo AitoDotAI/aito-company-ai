@@ -887,6 +887,20 @@ required: ['todo_id']
 Read one todo by its id, with its full detail text, whatever its area or
     status (closed ones too). An unknown id raises (rule 3).
 
+## find_todos
+
+params: ['area', 'status', 'text', 'top_n']
+required: ['text']
+Find todos by their words, best match first: use it before filing a fault,
+    to see whether it is known. Looks in the title and the detail of every todo,
+    done and archived ones included; area= and status= narrow it. Returns
+    todo_id, title, status and owner; read one with todo_read(todo_id).
+    `total` counts every todo with ANY of the words, so it is usually large.
+
+    No hit doesn't prove that a fault is new: it may be described in other
+    words, so try a second wording. Finnish and English words don't match each
+    other: search in both languages.
+
 ## score_post
 
 params: ['features', 'platform']

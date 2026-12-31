@@ -60,6 +60,14 @@ and rule-based, and the Now view says so by simply ordering, not predicting.
   `todo_read(todo_id)` returns one ticket with its detail; it goes by id because
   a position in the list moves as others write. The dashboard, the assistant and the week-prep composer still
   read whole lists.
+- **Finding a ticket by its words (30.12.2026).** `find_todos(text)` looks in
+  the title and the detail of every ticket, done and archived ones too, and
+  returns id, title, status and owner, best match first. It is one Aito query
+  on `todos` (any of the words, ordered by `$similarity` to both texts), with no
+  index to keep in step, so a new ticket is found at once. Use it before filing
+  a fault. No hit doesn't prove the fault is new: the ticket may use other
+  words, and Finnish and English words don't match each other. `search`
+  doesn't cover tickets.
 - **Whole-table reads (26.12.2026).** Drag-reorder, the CSV export and the
   rev migration read every ticket in one answer, which on internal had grown
   to 13.6 MB and was refused. They page too now (`aito.read_all`), and reorder

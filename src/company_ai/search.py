@@ -265,7 +265,8 @@ def search(client: AitoClient, query: str, kind: str | None = None,
     surprising *data* (rule 3), so it must not 500 the search endpoint."""
     assert query and query.strip(), "search query must not be empty"
     if kind is not None:
-        assert kind in schema.SEARCH_KINDS, f"unknown search kind {kind!r}"
+        assert kind in schema.SEARCH_KINDS, f"unknown search kind {kind!r}" + (
+            ": todos aren't in this index, use find_todos" if kind == "todo" else "")
     result = Result()
 
     clause = _match_clause(query)

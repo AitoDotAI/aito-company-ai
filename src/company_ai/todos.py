@@ -14,6 +14,7 @@ ranking is honest and rule-based. See docs/12-todos-and-now.md.
 """
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -88,6 +89,34 @@ def one(client: AitoClient, todo_id: str) -> dict:
     if not hits:
         raise AssertionError(f"unknown todo_id {todo_id!r}")
     return {k: hits[0].get(k) for k in schema.TODOS["columns"] if k not in ("rev", "revs")}
+
+
+def find(client: AitoClient, text: str, area: str | None = None,
+         status: str | None = None, top_n: int = 10) -> Result:
+    """The todos with any of the words of `text` in the title or the detail,
+    closed ones too, best match first. Aito matches and orders (`$similarity`
+    to both texts); Python only splits the string, as in search.py (rule 2)."""
+    assert len(text) <= 1000, f"{len(text)} characters; use the few words that matter (1000 at most)"
+    # the text index keeps `jobs.py`, `update_todo` and `2.14.3` as one word, so
+    # look for such names whole as well as in pieces
+    words = list(dict.fromkeys(re.findall(r"\w+(?:\.\w+)*", text.lower()) + re.findall(r"[^\W_]+", text.lower())))
+    assert words, f"no words to look for in {text!r}"
+    assert len(words) <= 40, f"{len(words)} different words; use the few that matter (40 at most)"
+    assert area is None or area in schema.TODO_AREAS, f"unknown area {area!r}; have {sorted(schema.TODO_AREAS)}"
+    assert status is None or status in schema.TODO_STATUS, \
+        f"unknown status {status!r}; have {sorted(schema.TODO_STATUS)}"
+    assert 1 <= top_n <= 50, f"top_n must be 1-50, got {top_n}"
+    where = [{"$or": [{field: {"$match": w}} for field in ("title", "detail") for w in words]}]
+    where += [{k: v} for k, v in (("area", area), ("status", status)) if v is not None]
+    request = {"from": "todos", "where": {"$and": where},
+               "orderBy": {"$similarity": {"title": text, "detail": text}},
+               "limit": top_n, "select": ["todo_id", "title", "status", "owner"]}
+    response = client.query(request)
+    result = Result()
+    result.calls.append(("_query", request, response))
+    result.derived = {"text": text, "total": response["total"],
+                      "todos": [{k: h.get(k) for k in request["select"]} for h in response["hits"]]}
+    return result
 
 
 def waits_for(todo: dict) -> str | None:
