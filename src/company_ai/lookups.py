@@ -8,13 +8,24 @@ that share the default pool still get theirs.
 import asyncio
 import contextvars
 import hmac
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+from .aito import AitoError
 
 LIMIT = 8            # lookups of one set at a time
 TIMEOUT = 5          # seconds, waiting for a free thread included
 STORE_TIMEOUT = 4    # seconds the Aito client waits, when it asks for a lookup
 KEEP_FAILURE = 3     # seconds a failure is given to the next who ask the same
+MAX_FAILURES = 1000  # failures remembered; the oldest goes first
+RETRY_AFTER = {"Retry-After": "5"}     # for the 503; longer than KEEP_FAILURE
+
+
+class StoreUnavailable(RuntimeError):
+    """Aito didn't answer the question: too slow, unreachable or broken. It says
+    nothing about who is asking, so it must become "try again" (503), never a
+    refusal: a connector that is refused can drop its sign-in."""
 
 
 def is_master(presented: str, master: str) -> bool:
@@ -25,8 +36,8 @@ def is_master(presented: str, master: str) -> bool:
 
 class Lookups:
     """`ask(fn, *args)` -> (when it was asked, the answer). With a `key`, those who
-    ask the same thing at once share one question, and a failure is repeated from
-    memory for a few seconds. An answer is never remembered here."""
+    ask the same thing at once share one question, and StoreUnavailable is repeated
+    from memory for a few seconds. An answer is never remembered here."""
 
     def __init__(self, limit=LIMIT, timeout=TIMEOUT, now=time.time):
         self._threads = ThreadPoolExecutor(limit, thread_name_prefix="lookup")
@@ -41,7 +52,7 @@ class Lookups:
         now = self._now()
         self._failed = {k: f for k, f in self._failed.items() if 0 < f[0] - now <= KEEP_FAILURE}
         if key in self._failed:
-            raise ConnectionError(f"asked a moment ago: {self._failed[key][1]}")
+            raise StoreUnavailable(f"asked a moment ago: {self._failed[key][1]}")
         task = self._running.get(key)
         if task is None:
             task = self._running[key] = asyncio.create_task(self._ask(fn, args))
@@ -59,8 +70,10 @@ class Lookups:
         if current:
             del self._running[key]
         error = None if task.cancelled() else task.exception()
-        if error is not None and current:
-            self._failed[key] = (self._now() + KEEP_FAILURE, f"{type(error).__name__}: {error}")
+        if isinstance(error, StoreUnavailable) and current:
+            self._failed[key] = (self._now() + KEEP_FAILURE, str(error))
+            while len(self._failed) > MAX_FAILURES:
+                del self._failed[next(iter(self._failed))]
 
     async def _ask(self, fn, args):
         asked = self._now()
@@ -69,4 +82,11 @@ class Lookups:
         # STORE_TIMEOUT sees to it that it ends soon.
         context = contextvars.copy_context()
         answer = asyncio.get_running_loop().run_in_executor(self._threads, context.run, fn, *args)
-        return asked, await asyncio.wait_for(answer, self._timeout)
+        try:
+            return asked, await asyncio.wait_for(answer, self._timeout)
+        except (OSError, AitoError) as e:      # OSError: also a timeout, and all of requests' errors
+            # the kind only: the text can hold an address or the database's words
+            kind = type(e).__name__ + (f" {e.status}" if getattr(e, "status", None) else "")
+            print(f"[lookups] {getattr(fn, '__name__', 'a question')}: Aito couldn't be asked ({kind})",
+                  file=sys.stderr, flush=True)
+            raise StoreUnavailable(kind) from e

@@ -5,7 +5,9 @@ for everybody else either. Offline.
 """
 
 import asyncio
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import re
@@ -21,8 +23,10 @@ from mcp.shared.auth import OAuthClientInformationFull
 from starlette.concurrency import run_in_threadpool
 
 from book.test_remote_mcp_confirm import _code, _start
-from book.test_remote_mcp_oauth import MASTER, PERSON, REDIRECT, _cfg, _connect, _mcp_status, _pkce, answer_page
-from company_ai import api, changelog, lookups, tokens, users
+from book.test_remote_mcp_oauth import (
+    _ACC, _INIT, MASTER, PERSON, PUBLIC, REDIRECT, _cfg, _connect, _mcp_status, _pkce, answer_page,
+    nobody)
+from company_ai import aito, api, changelog, lookups, tokens, users
 from company_ai.aito import AitoClient
 from company_ai.api import create_app
 from company_ai.mcpoauth import OAuthProvider
@@ -247,6 +251,7 @@ def test_only_the_fields_we_use_are_kept(t: bt.TestCaseRun) -> None:
     assert not stored & {"logo_uri", "software_id", "contacts", "jwks"}
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_a_failed_save_changes_nothing(t: bt.TestCaseRun) -> None:
     """The disk is full for a moment. A client keeps what it had and can try again;
     only an ending counts at once, saved or not."""
@@ -298,6 +303,7 @@ def test_a_failed_save_changes_nothing(t: bt.TestCaseRun) -> None:
     assert names == ["kept"] and still == 200 and ended == 401 and on_disk == 0
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_ending_connections_while_something_is_under_way(t: bt.TestCaseRun) -> None:
     """The operator ends a person's connections during a refresh's save, and while
     an approval is being recorded."""
@@ -387,7 +393,7 @@ async def test_slow_lookups_have_their_own_limit(t: bt.TestCaseRun) -> None:
     one = len(calls)
 
     got = await asyncio.gather(*[look.ask(slow, i) for i in range(6)], return_exceptions=True)
-    late = sum(isinstance(g, TimeoutError) for g in got)
+    late = sum(isinstance(g, lookups.StoreUnavailable) for g in got)
     t.tln(f"six different, two at a time, no time for more: answered {6 - late}, too late {late}")
 
     # questions that hang: each caller gives up, and the threads run on
@@ -396,7 +402,7 @@ async def test_slow_lookups_have_their_own_limit(t: bt.TestCaseRun) -> None:
     look = lookups.Lookups(limit=2, timeout=SLOW / 10)
     for i in range(5):
         gave_up = await asyncio.gather(look.ask(slow, f"hung {i}"), return_exceptions=True)
-        assert isinstance(gave_up[0], TimeoutError)
+        assert isinstance(gave_up[0], lookups.StoreUnavailable)
     t.tln(f"five that hang, one after another: at most {(hung := max(most))} threads at a time")
 
     # everything else shares the default pool
@@ -414,7 +420,7 @@ async def test_slow_lookups_have_their_own_limit(t: bt.TestCaseRun) -> None:
     for _ in range(3):
         try:
             await look.ask(broken, "x", key="x")
-        except OSError as e:
+        except lookups.StoreUnavailable as e:
             errors.append(str(e))
     t.tln(f"three in a row about something that fails: asked {len(calls)} time; {errors}")
     assert one == 1 and late == 4 and hung == 2 and free and len(calls) == 1 and len(errors) == 3
@@ -455,26 +461,165 @@ def test_health_answers_when_every_page_is_slow(t: bt.TestCaseRun) -> None:
     assert status == 200 and quick and done == {200}
 
 
-def test_a_slow_database_is_not_a_refusal(t: bt.TestCaseRun) -> None:
-    """Asking takes too long. Nobody is told that they aren't allowed; the
+def test_a_database_that_cannot_be_asked_is_not_a_refusal(t: bt.TestCaseRun) -> None:
+    """It is slow, down, or broken. Nobody is told that they aren't allowed, since a
+    connector that is refused can drop its sign-in; they are told to try again. The
     configured operator can still end connections."""
     someone = {"X-Auth-Request-Email": "someone@example.com"}
     me = {"X-Auth-Request-Email": PERSON}
 
-    def too_slow(*a, **k):
-        raise requests.ReadTimeout("read timed out")
+    def answers(status, text):
+        r = requests.Response()
+        r.status_code, r._content = status, text.encode()
+        return r
+    troubles = {
+        "too slow": requests.ReadTimeout("read timed out"),
+        "unreachable": requests.ConnectionError("connection refused"),
+        "a gateway's 502": answers(502, "Bad Gateway"),
+        "a broken database": answers(500, "internal error"),
+        "our key is refused": answers(401, "no"),
+        "nothing at the address": answers(404, "<html>Not Found</html>"),
+    }
+    for name, trouble in troubles.items():
+        with TestClient(create_app(_cfg()), raise_server_exceptions=False) as c, \
+                mock.patch("company_ai.mcpoauth._ACTIVE_TTL", 0):
+            _, access, refresh = _connect(c)
+            _, authz = _start(c)
+            _, mine = _start(c)
 
+            def trouble_now(*a, **k):
+                if isinstance(trouble, Exception):
+                    raise trouble
+                return trouble
+            with mock.patch.object(aito._SESSION, "request", trouble_now):
+                page = c.get(authz.headers["location"], headers=someone)
+                listing = c.get("/api/connectors", headers=someone)
+                named = c.post("/mcp", json=_INIT, headers={"Authorization": "Bearer a-named-token", "Accept": _ACC})
+                again = c.post("/mcp", json=_INIT, headers={"Authorization": "Bearer a-named-token", "Accept": _ACC})
+                approved = _code(answer_page(c, mine)[1])
+                ended = c.delete(f"/api/connectors/{PERSON}", headers=me)
+            answers_ = [page, listing, named, again]
+            t.h1(name)
+            t.tln(f"the confirmation page  -> {page.status_code} {re.sub('<[^>]+>', ' ', page.text.split('</h1>')[-1]).strip()[:150]}")
+            t.tln(f"an operator's page     -> {listing.status_code} {listing.text[:130]}")
+            t.tln(f"/mcp, a named token    -> {named.status_code} {named.text[:130]}")
+            t.tln(f"/mcp, once more        -> {again.status_code}")
+            t.tln(f"Retry-After            -> {[r.headers.get('retry-after') for r in answers_]}; "
+                  f"asked to sign in: {any('www-authenticate' in r.headers for r in answers_)}")
+            t.tln(f"the operator approves one: {bool(approved)}, and ends them -> {ended.status_code}")
+            assert [r.status_code for r in answers_] == [503] * 4 and approved and ended.status_code == 200, name
+            assert all(r.headers.get("retry-after") for r in answers_)
+            assert not any("www-authenticate" in r.headers for r in answers_)
+
+
+def test_a_connector_keeps_its_sign_in_through_an_outage(t: bt.TestCaseRun) -> None:
+    """The tokens of a person who isn't the configured operator: Aito is asked
+    whether they are a user. After the outage both tokens still work."""
+    who = "colleague@example.com"
+    up = {"now": True}
+
+    def find(client, email):
+        if not up["now"]:
+            raise requests.ConnectionError("connection refused")
+        return {"email": email, "active": True, "role": "sdr"}
+    with mock.patch.object(users, "find_active", find), mock.patch("company_ai.mcpoauth._ACTIVE_TTL", 0), \
+            mock.patch("company_ai.lookups.KEEP_FAILURE", 0), \
+            TestClient(create_app(_cfg()), raise_server_exceptions=False) as c:
+        cid, access, refresh = _connect(c, who)
+        up["now"] = False
+        mcp = c.post("/mcp", json=_INIT, headers={"Authorization": f"Bearer {access}", "Accept": _ACC})
+        token = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid})
+        t.tln(f"during: /mcp   -> {mcp.status_code} {mcp.text}")
+        t.tln(f"during: /token -> {token.status_code} {token.text}; a web page may read it: {token.headers.get('access-control-allow-origin')}")
+        up["now"] = True
+        after = [_mcp_status(c, access), c.post("/token", data={
+            "grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid}).status_code]
+        t.tln(f"after:  /mcp, /token -> {after}")
+    assert [mcp.status_code, token.status_code] == [503, 503] and after == [200, 200]
+    assert mcp.headers["retry-after"] and token.headers["retry-after"]
+
+
+def test_a_missing_table_is_an_answer(t: bt.TestCaseRun) -> None:
+    """An instance without the tables has no users and no named tokens. Aito says
+    so in words (v2.14.3), and that is a plain no."""
+    def missing(method, url, json=None, **k):
+        r = requests.Response()
+        r.status_code = 404
+        r._content = f'{{"kind": "error", "data": {{"code": "not_found", "message": "{json["from"]} not found"}}}}'.encode()
+        return r
+    someone = {"X-Auth-Request-Email": "someone@example.com"}
+    with TestClient(create_app(_cfg()), raise_server_exceptions=False) as c, \
+            mock.patch.object(aito._SESSION, "request", missing):
+        out = [c.get("/api/connectors", headers=someone).status_code, _mcp_status(c, "a-named-token")]
+    t.tln(f"an operator's page, /mcp with an unknown token -> {out}")
+    assert out == [403, 401]
+
+
+def test_an_approval_that_cannot_be_saved(t: bt.TestCaseRun) -> None:
+    """The approval is recorded first. If that fails, nothing is connected, and the
+    same page works when the database is back."""
+    down = {"now": True}
+
+    def record(*a, **k):
+        if down["now"]:
+            raise requests.ConnectionError("connection refused")
     with TestClient(create_app(_cfg()), raise_server_exceptions=False) as c:
-        _, access, _ = _connect(c)
         _, authz = _start(c)
-        with mock.patch.object(AitoClient, "_request", too_slow):
-            page = c.get(authz.headers["location"], headers=someone)
-            listing = c.get("/api/connectors", headers=someone)
-            t.tln(f"the confirmation page  -> {page.status_code} {re.sub('<[^>]+>', ' ', page.text.split('</h1>')[1]).strip()}")
-            t.tln(f"an operator's page     -> {listing.status_code} {listing.json()['error']}")
-            token = _mcp_status(c, "a-named-token")
-            t.tln(f"/mcp, a named token    -> {token}, not 401")
-            ended = c.delete(f"/api/connectors/{PERSON}", headers=me)
-            t.tln(f"the operator ends them -> {ended.status_code} {ended.json()}")
-        t.tln(f"/mcp afterwards        -> {_mcp_status(c, access)}")
-    assert [page.status_code, listing.status_code, token, ended.status_code] == [503, 503, 500, 200]
+        me = {"X-Auth-Request-Email": PERSON}
+        page = c.get(authz.headers["location"], headers=me)
+        fields = dict(re.findall(r'type=hidden name=(\w+) value="([^"]*)"', page.text))
+
+        def press():
+            return c.post("/authorize/confirm", data={**fields, "answer": "connect"},
+                          headers={**me, "Origin": PUBLIC}, follow_redirects=False)
+        with mock.patch.object(changelog, "record", record):
+            first = press()
+            down["now"] = False
+            second = press()
+    t.tln(f"while it is down -> {first.status_code} {re.sub('<[^>]+>', ' ', first.text.split('</h1>')[-1]).strip()}")
+    again = first.headers.get("set-cookie", "")
+    same = again.split(";")[0] == authz.headers["set-cookie"].split(";")[0]
+    t.tln(f"the cookie is given again: {same}, {'; '.join(again.split('; ')[1:])}")
+    assert again == authz.headers["set-cookie"]
+    t.tln(f"pressed again    -> {second.status_code}, code: {bool(_code(second))}")
+    assert (first.status_code, _code(first), second.status_code) == (503, None, 303) and _code(second)
+
+
+async def test_the_log_says_why(t: bt.TestCaseRun) -> None:
+    """One line for each question that got no answer: what was asked and the kind of
+    trouble. Nothing from the caller or the database is in it."""
+    def _is_user(email):
+        raise aito.AitoError(f"POST /x -> 401: key refused for {email}", 401)
+    look, err = lookups.Lookups(), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        for _ in range(3):
+            try:
+                await look.ask(_is_user, "a@example.com\n[fake] line", key="a")
+            except lookups.StoreUnavailable:
+                pass
+    t.tln(f"asked three times in a row: {err.getvalue().splitlines()}")
+    assert len(err.getvalue().splitlines()) == 1 and "401" in err.getvalue() and "example" not in err.getvalue()
+
+
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
+def test_a_token_in_other_letters_is_only_wrong(t: bt.TestCaseRun) -> None:
+    for name, cfg in (("with sign-in", _cfg()), ("tokens only", dataclasses.replace(_cfg(), public_url=""))):
+        with TestClient(create_app(cfg), raise_server_exceptions=False) as c:
+            out = [c.post("/mcp", json=_INIT, headers={
+                b"Authorization": b"Bearer " + token, b"Accept": _ACC.encode()}).status_code
+                for token in ("väärä".encode(), "väärä".encode("latin-1"))]
+        t.tln(f"{name:14} -> {out}")
+        assert out == [401, 401], name
+
+
+async def test_remembered_failures_are_few(t: bt.TestCaseRun) -> None:
+    def broken():
+        raise OSError("no answer")
+    look = lookups.Lookups()
+    for i in range(lookups.MAX_FAILURES + 50):
+        try:
+            await look.ask(broken, key=i)
+        except lookups.StoreUnavailable:
+            pass
+    t.tln(f"{lookups.MAX_FAILURES + 50} different ones failed: {len(look._failed)} are remembered")
+    assert len(look._failed) == lookups.MAX_FAILURES

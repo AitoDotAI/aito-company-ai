@@ -73,11 +73,12 @@ a name of at most 200 characters and at most 10 addresses. A larger one gets an
 error that names the limit, and nothing is stored. Only the fields this server
 uses are kept; the answer to the client shows which.
 
-**A slow database.** Whether somebody is an active user, whether a named token is
+**A slow or broken database.** Whether somebody is an active user, whether a named token is
 valid, and who is asking are questions to Aito. They run in a few worker threads of
 their own (`src/company_ai/lookups.py`: 8 at a time, 5 seconds), so one slow answer
-no longer holds up the server. Too late is an error, never a refusal. A failure is
-repeated from memory for 3 seconds. The master token needs no question, and the
+no longer holds up the server. When Aito is slow, unreachable or broken, the answer
+is 503 with `Retry-After`, never a refusal, so a connector keeps its sign-in. A
+failure is repeated from memory for 3 seconds. The master token needs no question, and the
 configured operator can still end connections.
 
 ## The flow (what claude.ai walks through)

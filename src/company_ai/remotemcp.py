@@ -31,7 +31,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 from . import confirm, turns
-from .lookups import Lookups, is_master
+from .lookups import RETRY_AFTER, Lookups, StoreUnavailable, is_master
 from .mcpoauth import OAuthProvider
 from .server import mcp
 
@@ -76,7 +76,7 @@ class BearerAuth:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
-        auth = headers.get(b"authorization", b"").decode()
+        auth = headers.get(b"authorization", b"").decode(errors="replace")
         token = auth[7:] if auth[:7].lower() == "bearer " else ""
         if not (is_master(token, self._master)
                 or (await self._named.ask(self._verify, token))[1]):
@@ -85,6 +85,33 @@ class BearerAuth:
                 headers={"WWW-Authenticate": 'Bearer realm="aito-company-ai"'})
             return await response(scope, receive, send)
         return await self.app(scope, receive, send)
+
+
+class TryAgain:
+    """ASGI middleware: when Aito couldn't be asked who somebody is, the answer is
+    503 with Retry-After. The SDK would make it a 500, which says nothing about
+    trying again, and a 401 would tell a connector to sign in anew."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        started = False
+
+        async def watched(message):
+            nonlocal started
+            started = True
+            await send(message)
+        try:
+            await self.app(scope, receive, watched)
+        except StoreUnavailable:       # logged where it was asked (lookups.py)
+            if started or scope["type"] != "http":
+                raise
+            response = JSONResponse(
+                {"error": "temporarily_unavailable",
+                 "error_description": "the database doesn't answer; try again in a moment"},
+                status_code=503, headers={**RETRY_AFTER, "Access-Control-Allow-Origin": "*"})
+            await response(scope, receive, send)
 
 
 def limit_registration(app):
@@ -151,9 +178,9 @@ def _off_the_loop(name, tool):
 
 def _harden():
     """Shared setup for both build paths: drop the destructive tools, run the
-    others in worker threads, and relax DNS-rebinding host protection (this endpoint is public, proxy-fronted, and
-    bearer/OAuth-gated — the localhost-only default would reject the real Host
-    header behind the deployment's proxy)."""
+    others in worker threads, and relax DNS-rebinding host protection (this
+    endpoint is public, proxy-fronted, and bearer/OAuth-gated — the localhost-only
+    default would reject the real Host header behind the deployment's proxy)."""
     for name in REMOTE_DENY:
         try:
             mcp._tool_manager.remove_tool(name)
@@ -220,7 +247,7 @@ def build(verify, master=""):
     _harden()
     mcp.streamable_http_app()          # (re)builds the session manager with the settings
     raw = StreamableHTTPASGIApp(mcp._session_manager)
-    return mcp.session_manager, BearerAuth(raw, verify, master), ["/mcp"]
+    return mcp.session_manager, TryAgain(BearerAuth(raw, verify, master)), ["/mcp"]
 
 
 def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_approve,
@@ -261,6 +288,7 @@ def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_ap
     mcp._auth_server_provider = provider
     mcp._token_verifier = ProviderTokenVerifier(provider)
     app = mcp.streamable_http_app()    # builds session manager + auth routes + /mcp gate
+    app.add_middleware(TryAgain)       # outside the gate, inside the SDK's own 500
     app.router.routes.append(confirm.route(provider, issuer, identify, on_approve))
     app = limit_registration(confirm.remember_browser(app, provider, issuer))
     return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS], provider

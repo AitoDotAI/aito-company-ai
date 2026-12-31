@@ -19,10 +19,10 @@ from fastapi.testclient import TestClient
 from mcp.shared.auth import OAuthClientInformationFull
 
 from book.test_remote_mcp_oauth import (
-    MASTER, PERSON, PUBLIC, REDIRECT, _ACC, _INIT, _cfg, _connect, _mcp_status, _pkce, answer_page)
+    MASTER, PERSON, PUBLIC, REDIRECT, _ACC, _INIT, _cfg, _connect, _mcp_status, _pkce, answer_page, nobody)
 from company_ai import api, confirm, remotemcp
 from company_ai.api import create_app
-from company_ai.lookups import KEEP_FAILURE
+from company_ai.lookups import KEEP_FAILURE, StoreUnavailable
 from company_ai.mcpoauth import _ACTIVE_TTL, OAuthProvider, _hash
 
 LOOPBACK = "http://localhost:54321/callback"
@@ -67,6 +67,7 @@ def test_the_page_says_what_is_being_connected(t: bt.TestCaseRun) -> None:
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_only_the_persons_own_yes_grants_a_code(t: bt.TestCaseRun) -> None:
     app = create_app(_cfg())
     wrong = []
@@ -142,6 +143,7 @@ def test_only_the_persons_own_yes_grants_a_code(t: bt.TestCaseRun) -> None:
     assert not wrong, f"wrong answer for: {wrong}"
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_the_approval_is_recorded_and_can_be_ended(t: bt.TestCaseRun) -> None:
     with TestClient(create_app(_cfg())) as c:
         me = {"X-Auth-Request-Email": PERSON}
@@ -163,6 +165,7 @@ def test_the_approval_is_recorded_and_can_be_ended(t: bt.TestCaseRun) -> None:
     assert guest == [403, 403] and ended.status_code == 200 and after == 401
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 async def test_a_token_works_only_while_its_person_is_a_user(t: bt.TestCaseRun) -> None:
     clock, active = {"now": 1_000_000.0}, {"answer": True}
 
@@ -183,7 +186,7 @@ async def test_a_token_works_only_while_its_person_is_a_user(t: bt.TestCaseRun) 
                      lambda: p.load_refresh_token(client, pair.refresh_token)):
             try:
                 out.append("works" if await load() else "refused")
-            except ConnectionError:
+            except StoreUnavailable:
                 out.append("error, not a refusal")
         return out
 
