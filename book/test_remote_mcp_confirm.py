@@ -10,6 +10,7 @@ import base64
 import hashlib
 import html
 import re
+from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -18,7 +19,8 @@ from fastapi.testclient import TestClient
 from mcp.shared.auth import OAuthClientInformationFull
 
 from book.test_remote_mcp_oauth import (
-    PERSON, PUBLIC, REDIRECT, _cfg, _connect, _mcp_status, _pkce, answer_page)
+    MASTER, PERSON, PUBLIC, REDIRECT, _ACC, _INIT, _cfg, _connect, _mcp_status, _pkce, answer_page)
+from company_ai import api, confirm, remotemcp
 from company_ai.api import create_app
 from company_ai.mcpoauth import _ACTIVE_TTL, OAuthProvider, _hash
 
@@ -229,3 +231,51 @@ def test_the_challenge_is_the_one_from_the_first_request(t: bt.TestCaseRun) -> N
             out.append(r.status_code)
             t.tln(f"  {label:24} -> {r.status_code}")
     assert out == [400, 200]
+
+
+def test_no_path_without_a_login_reads_the_identity_header(t: bt.TestCaseRun) -> None:
+    """docs/29: some paths are excluded from the login, so a caller can send any
+    identity header there. Each handler the MCP app has under them, and an address
+    below it, gets a request with the operator's name in that header."""
+    built, asked = [], []
+    real_wrap, real_identity = confirm.remember_browser, api.request_identity
+
+    def wrap(app, *args):
+        built.append(app)
+        return real_wrap(app, *args)
+
+    def identity(config, headers, resolve):
+        asked.append(1)
+        return real_identity(config, headers, resolve)
+
+    forged = {"X-Auth-Request-Email": PERSON}
+    token = {"Authorization": f"Bearer {MASTER}", "Accept": _ACC}
+    behind_login = lambda path: path == "/authorize" or path.startswith("/authorize/")
+    read = {}
+    with mock.patch.object(confirm, "remember_browser", wrap), \
+            mock.patch.object(api, "request_identity", identity):
+        with TestClient(create_app(_cfg())) as c:
+            for path in sorted({r.path for r in built[0].routes} | set(remotemcp.OAUTH_PATHS)):
+                address = re.sub(r"{[^}]*}", "x", path)
+                asked.clear()
+                for a in (address, address + "/", address + "/below"):
+                    c.get(a, headers=forged, follow_redirects=False)
+                    c.post(a, json=_INIT, headers={**forged, **token}, follow_redirects=False)
+                read[path] = bool(asked)
+    t.h1("a request that names the operator in the identity header")
+    for path, was in read.items():
+        t.tln(f"  {path:42} {'behind the login' if behind_login(path) else 'no login':17} "
+              f"header {'read' if was else 'not read'}")
+    # the check above sees only request_identity, so nothing else may take the name
+    source = Path(api.__file__).parent
+    others = sorted(f.name for f in source.glob("*.py")
+                    if re.search(r"\bidentity_header\b|client-principal|IDENTITY_HEADER", f.read_text(), re.I)
+                    and f.name not in ("api.py", "config.py"))
+    in_code = [l.strip() for l in (source / "api.py").read_text().splitlines()
+               if re.search(r"config\.identity_header\.", l)]
+    t.h1("where the code takes the header's name from the settings")
+    t.tln(f"  api.py: {in_code}")
+    t.tln(f"  other files: {others}")
+    assert read["/authorize/confirm"], "the check itself must see a handler that reads the header"
+    assert [p for p, was in read.items() if was and not behind_login(p)] == []
+    assert len(in_code) == 1 and others == []

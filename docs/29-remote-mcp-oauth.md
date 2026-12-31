@@ -54,8 +54,12 @@ Easy-Auth-**excluded** (server-to-server or public metadata, no browser session)
 | `/authorize`, `/authorize/confirm` | **gated** | who is asking comes from the login |
 | `/token`, `/register`, `/revoke` | excluded | server-to-server; PKCE + one-time code protect them |
 | `/.well-known/oauth-authorization-server` | excluded | public discovery metadata |
-| `/.well-known/oauth-protected-resource/mcp` | excluded | public discovery metadata |
-| `/mcp` | excluded | gated by the OAuth/bearer token, verified in-app |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | excluded | public discovery metadata |
+| `/mcp`, `/mcp/` | excluded | gated by the OAuth/bearer token, verified in-app |
+
+**No handler under an excluded path may read the identity header.** Nobody has
+logged in there, so the header could be the caller's own. `/mcp` goes by its
+token. `book/test_remote_mcp_confirm.py` fails if one starts to.
 
 **Return addresses.** A client registers with Claude's callback
 (`https://claude.ai/api/mcp/auth_callback`) or Claude Code's loopback
