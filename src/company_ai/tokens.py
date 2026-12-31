@@ -16,6 +16,8 @@ Read/verify only here; the write path (create/revoke) is in log.py.
 import hashlib
 import hmac
 
+import requests
+
 from .aito import AitoClient
 
 
@@ -38,7 +40,8 @@ def verify(client: AitoClient, presented: str, master: str | None = None) -> boo
     The env master is compared constant-time. Stored tokens are matched by the
     SHA-256 of the presented value against the active hashes (the presented value
     is hashed first, so a timing side-channel reveals nothing about the secret).
-    Empty/blank never matches."""
+    Empty/blank never matches. A slow answer is a TimeoutError, not a refusal: a
+    connector that is refused can drop its sign-in."""
     if not presented:
         return False
     if master and hmac.compare_digest(presented, master):
@@ -47,6 +50,8 @@ def verify(client: AitoClient, presented: str, master: str | None = None) -> boo
     try:
         rows = client.query({"from": "tokens", "where": {"active": True},
                              "limit": 10000})["hits"]
+    except requests.Timeout as e:
+        raise TimeoutError("Aito was too slow") from e
     except Exception:
         return False   # tokens table absent (never provisioned) → only master works
     active = {r.get("token_hash") for r in rows}

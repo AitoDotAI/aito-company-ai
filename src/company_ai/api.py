@@ -30,6 +30,7 @@ from . import log as logbook
 from .analytics import SEGMENT_DIMENSIONS, segment_360
 from .aito import AitoClient
 from .config import Config
+from .lookups import STORE_TIMEOUT, Lookups
 
 WEB_DIST = Path(__file__).parent / "web_dist"  # the built React app (vite build)
 
@@ -124,10 +125,11 @@ def create_app(config: Config | None = None) -> FastAPI:
         try:
             from . import remotemcp, tokens as tokens_mod
 
+            def _quick() -> AitoClient:
+                return AitoClient(config.instance_url, config.api_key, STORE_TIMEOUT)
+
             def _verify_mcp_token(presented: str) -> bool:
-                return tokens_mod.verify(
-                    AitoClient(config.instance_url, config.api_key),
-                    presented, config.mcp_token)
+                return tokens_mod.verify(_quick(), presented, config.mcp_token)
 
             # who approves a connector, and whether they still may use it (docs/29)
             from . import changelog as changelog_mod, users as users_mod
@@ -137,14 +139,14 @@ def create_app(config: Config | None = None) -> FastAPI:
 
             def _identify(headers) -> str | None:
                 who = request_identity(config, headers,
-                                       lambda email: users_mod.resolve(_aito(), email))
+                                       lambda email: users_mod.resolve(_quick(), email, slow_is_error=True))
                 return who["email"].strip().lower() if who and who.get("email") else None
 
             def _is_active(email: str) -> bool:
                 # the configured operator needs no user row, as everywhere else
                 # (request_identity: bootstrap and recovery)
                 op = (config.operator_email or "").strip().lower()
-                return email == op or users_mod.find_active(_aito(), email) is not None
+                return email == op or users_mod.find_active(_quick(), email) is not None
 
             def _record_approval(email: str, address: str) -> None:
                 changelog_mod.record(_aito(), "connector", email, "approved",
@@ -155,10 +157,11 @@ def create_app(config: Config | None = None) -> FastAPI:
                 remote_mcp = remotemcp.build_oauth(_verify_mcp_token, config.public_url,
                                                    state_path=config.oauth_state,
                                                    identify=_identify, is_active=_is_active,
-                                                   on_approve=_record_approval)
+                                                   on_approve=_record_approval,
+                                                   master=config.mcp_token)
             else:
                 _log("building /mcp app (bearer only; set COMPANY_AI_PUBLIC_URL for OAuth)…")
-                remote_mcp = remotemcp.build(_verify_mcp_token)
+                remote_mcp = remotemcp.build(_verify_mcp_token, config.mcp_token)
             # (session_manager, app, owned_path_prefixes)
             _log("built OK; /mcp will mount")
         except Exception:
@@ -434,12 +437,29 @@ def create_app(config: Config | None = None) -> FastAPI:
         ("POST", re.compile(r"^/api/(search/reindex)$")),
     ]
 
+    people = Lookups()
+
+    def _role(request: Request) -> str | None:
+        from . import users as users_mod
+        quick = AitoClient(config.instance_url, config.api_key, STORE_TIMEOUT)
+        who = request_identity(config, request.headers,
+                               lambda email: users_mod.resolve(quick, email, slow_is_error=True))
+        return (who or {}).get("role")
+
     @app.middleware("http")
     async def role_guard(request: Request, call_next):
         method, path = request.method, request.url.path
         if any(m == method and rx.match(path) for m, rx in _OPERATOR_ONLY):
             try:
-                role = (current_user(request) or {}).get("role")
+                role = (await people.ask(_role, request))[1]
+            except TimeoutError:
+                # the configured operator is known without asking, and must be able
+                # to end connections just then
+                role = (request_identity(config, request.headers, lambda email: None) or {}).get("role")
+                if role != "operator":
+                    return JSONResponse(
+                        {"error": "can't check who you are right now, because the database "
+                                  "is slow. Try again in a moment."}, status_code=503)
             except Exception:
                 role = None
             if role != "operator":
@@ -488,17 +508,18 @@ def create_app(config: Config | None = None) -> FastAPI:
         return _guarded(go)
 
     # ---- Connectors people approved (docs/29) — operator-only (role_guard).
-    # They live in this process, so listing and disconnecting do too. ----
+    # They live in this process, so listing and disconnecting do too. `async`, so
+    # they run on the event loop like the rest of the provider: it has no lock. ----
     def _connectors():
         assert remote_mcp is not None and len(remote_mcp) == 4, "the OAuth connector is not on here"
         return remote_mcp[3]
 
     @app.get("/api/connectors")
-    def connectors_list():
+    async def connectors_list():
         return _guarded(lambda: {"connectors": _connectors().connections()})
 
     @app.delete("/api/connectors/{email}")
-    def connectors_disconnect(email: str):
+    async def connectors_disconnect(email: str):
         return _guarded(lambda: {"disconnected": _connectors().disconnect(email.strip().lower())})
 
     # ---- API tokens for the remote MCP (docs/28) — operator-only (role_guard) ----
@@ -917,7 +938,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     # NOT touch Aito: it answers whether the web process is up, not whether the
     # data layer is reachable (that's what `doctor` is for). ----
     @app.get("/api/health")
-    def health():
+    async def health():      # on the event loop: it needs no free thread
         return {"status": "ok"}
 
     # ---- the React app (vite build → web_dist). SPA: unknown non-/api paths

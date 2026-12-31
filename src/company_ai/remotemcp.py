@@ -29,6 +29,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
 from . import confirm
+from .lookups import Lookups, is_master
 from .mcpoauth import OAuthProvider
 from .server import mcp
 
@@ -41,6 +42,8 @@ OAUTH_PATHS = [
     "/.well-known/oauth-authorization-server",
     "/.well-known/oauth-protected-resource",
 ]
+
+MAX_REGISTRATION = 8 * 1024     # bytes in one client registration (docs/29)
 
 # Tools kept OFF the remote surface (they stay on the local stdio server). This
 # mirrors the API's operator-only set (docs/27 role_guard): the remote agent —
@@ -61,9 +64,11 @@ class BearerAuth:
     token or an active named token — see tokens.verify). Non-HTTP scopes
     (lifespan) pass straight through so the session manager still starts."""
 
-    def __init__(self, app, verify):
+    def __init__(self, app, verify, master=""):
+        self._master = master
         self.app = app
         self._verify = verify
+        self._named = Lookups()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -71,12 +76,47 @@ class BearerAuth:
         headers = dict(scope.get("headers") or [])
         auth = headers.get(b"authorization", b"").decode()
         token = auth[7:] if auth[:7].lower() == "bearer " else ""
-        if not self._verify(token):
+        if not (is_master(token, self._master)
+                or (await self._named.ask(self._verify, token))[1]):
             response = JSONResponse(
                 {"error": "unauthorized"}, status_code=401,
                 headers={"WWW-Authenticate": 'Bearer realm="aito-company-ai"'})
             return await response(scope, receive, send)
         return await self.app(scope, receive, send)
+
+
+def limit_registration(app):
+    """ASGI middleware: /register is open to anyone, and what it is sent is stored,
+    so a body over MAX_REGISTRATION bytes is refused before it is read in full."""
+    async def wrapped(scope, receive, send):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != "/register":
+            return await app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if len(body) > MAX_REGISTRATION:
+                response = JSONResponse(
+                    {"error": "invalid_client_metadata",
+                     "error_description": f"a registration is at most {MAX_REGISTRATION} bytes"},
+                    # as the SDK answers here, so a web client can read it
+                    status_code=413, headers={"Access-Control-Allow-Origin": "*"})
+                return await response(scope, receive, send)
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        return await app(scope, replay, send)
+
+    return wrapped
 
 
 def _harden():
@@ -134,7 +174,7 @@ def _advertise_public_clients():
     _auth_routes.build_metadata = _patched
 
 
-def build(verify):
+def build(verify, master=""):
     """Build the bearer-only remote MCP ASGI app (docs/26). Removes the
     destructive tools and wraps the MCP stream handler in the bearer gate
     (`verify(token) -> bool`). Returns (session_manager, guarded_app, owned):
@@ -147,10 +187,11 @@ def build(verify):
     _harden()
     mcp.streamable_http_app()          # (re)builds the session manager with the settings
     raw = StreamableHTTPASGIApp(mcp._session_manager)
-    return mcp.session_manager, BearerAuth(raw, verify), ["/mcp"]
+    return mcp.session_manager, BearerAuth(raw, verify, master), ["/mcp"]
 
 
-def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_approve):
+def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_approve,
+                master=""):
     """Build the OAuth-enabled remote MCP app (docs/29) for claude.ai's connector.
 
     `public_url` is the app's public HTTPS origin (e.g. https://ai.example.com); it
@@ -173,7 +214,7 @@ def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_ap
     connector to the person who approved it."""
     _harden()
     _advertise_public_clients()
-    provider = OAuthProvider(verify, is_active, state_path=state_path or None)
+    provider = OAuthProvider(verify, is_active, state_path=state_path or None, master=master)
     issuer = public_url.rstrip("/")
     mcp.settings.auth = AuthSettings(
         issuer_url=issuer,
@@ -188,5 +229,5 @@ def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_ap
     mcp._token_verifier = ProviderTokenVerifier(provider)
     app = mcp.streamable_http_app()    # builds session manager + auth routes + /mcp gate
     app.router.routes.append(confirm.route(provider, issuer, identify, on_approve))
-    app = confirm.remember_browser(app, provider, issuer)
+    app = limit_registration(confirm.remember_browser(app, provider, issuer))
     return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS], provider

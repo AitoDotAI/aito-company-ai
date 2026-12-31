@@ -14,6 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
+from .lookups import Lookups
+
 PATH = "/authorize/confirm"
 
 _HEADERS = {
@@ -77,18 +79,26 @@ def route(provider, issuer: str, identify, on_approve) -> Route:
     `on_approve(email, address)` records the approval before anything is granted."""
     parts = urlsplit(issuer)
     origin = f"{parts.scheme}://{parts.netloc}"
+    people = Lookups()
+    # no short timeout: a write that arrives after we gave up would be an approval
+    # on record that connected nothing
+    records = Lookups(timeout=None)
 
     def refuse(why: str, status: int) -> HTMLResponse:
         return _page("Not connected", f"<p>{why}</p>", status)
 
     async def handle(request):
-        email = identify(request.headers)
+        try:
+            _, email = await people.ask(identify, request.headers)
+        except TimeoutError:
+            return refuse("We can't check who you are right now, because the database is slow. "
+                          "Try again in a moment.", 503)
         if not email:
             return refuse("Your account is not a user of this Company AI.", 403)
         form = await request.form() if request.method == "POST" else None
         request_id = str((form if form is not None else request.query_params).get("request", ""))
         p = provider.pending(request_id)
-        if p is None or not hmac.compare_digest(
+        if p is None or p.get("answering") or not hmac.compare_digest(
                 request.cookies.get(_cookie(request_id), "").encode(), p["browser"].encode()):
             return refuse("This request has expired, was already answered, or was started in "
                           "another browser. Start again from Claude.", 400)
@@ -120,7 +130,15 @@ def route(provider, issuer: str, identify, on_approve) -> Route:
             return refuse("This answer did not come from your confirmation page.", 403)
         answer = form.get("answer")
         if answer == "connect":
-            on_approve(email, address)
+            provider.answering(request_id, email)
+            try:
+                await records.ask(on_approve, email, address)
+            except BaseException:
+                provider.answer_failed(p)
+                raise
+            if provider.pending(request_id) is not p:
+                return refuse("The operator ended your connections meanwhile. "
+                              "Start again from Claude.", 400)
             target = provider.approve(request_id, email)
         elif answer == "cancel":
             target = provider.cancel(request_id)
