@@ -33,6 +33,15 @@ def list_users(client: AitoClient, active_only: bool = True) -> list[dict]:
     return rows
 
 
+def find_active(client: AitoClient, email: str) -> dict | None:
+    """The active user with this email, or None. An Aito error is raised: the
+    connector's tokens depend on the answer (docs/29), and "could not ask" must
+    not read as "no longer a user"."""
+    hits = client.query({"from": "users", "where": {"email": email.strip().lower()},
+                         "limit": 1})["hits"]
+    return hits[0] if hits and hits[0].get("active") else None
+
+
 def resolve(client: AitoClient, email: str | None) -> dict | None:
     """The active user whose email matches the signed-in identity (case-folded).
     Returns None (guest) if the email is empty or the `users` table isn't
@@ -40,14 +49,10 @@ def resolve(client: AitoClient, email: str | None) -> dict | None:
     a guest is the safe (least-privilege) direction."""
     if not email:
         return None
-    email = email.strip().lower()
     try:
-        hits = client.query({"from": "users", "where": {"email": email}, "limit": 1})["hits"]
+        return find_active(client, email)
     except Exception:
         return None
-    for u in hits:
-        return u if u.get("active") else None
-    return None
 
 
 def assignment_map(client: AitoClient, entity: str | None = None) -> dict:

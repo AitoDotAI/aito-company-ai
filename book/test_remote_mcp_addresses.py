@@ -18,7 +18,7 @@ import booktest as bt
 from fastapi.testclient import TestClient
 from mcp.shared.auth import OAuthClientInformationFull
 
-from book.test_remote_mcp_oauth import REDIRECT, _cfg, _connect, _mcp_status, _pkce
+from book.test_remote_mcp_oauth import PERSON, REDIRECT, _cfg, _connect, _mcp_status, _pkce
 from company_ai.api import create_app
 from company_ai.mcpoauth import OAuthProvider
 
@@ -78,11 +78,11 @@ async def test_an_old_registration_with_an_unknown_address_is_refused(t: bt.Test
     path = os.path.join(tempfile.mkdtemp(prefix="oauth-state-"), "oauth-state.json")
     elsewhere = "https://other.example/callback"
     # what an earlier version would have left in the file: the client and its tokens
-    old = OAuthProvider(lambda tok: False, state_path=path)
+    old = OAuthProvider(lambda tok: False, lambda email: True, state_path=path)
     old._clients["old"] = OAuthClientInformationFull(
         client_id="old", redirect_uris=[elsewhere], token_endpoint_auth_method="none",
         client_id_issued_at=1_790_000_000)
-    issued = old._issue("old", [])
+    issued = old._issue("old", [], PERSON)
     cfg = dataclasses.replace(_cfg(), oauth_state=path)
     t.h1("a client registered by an earlier version, with an address not on the list")
     with TestClient(create_app(cfg)) as c:
@@ -102,7 +102,7 @@ async def test_an_old_registration_with_an_unknown_address_is_refused(t: bt.Test
     t.tln(f"its record is kept in the file, to look into: {kept}")
 
     t.h1("what the start-up log lists")
-    lines = OAuthProvider(lambda tok: False, state_path=path).describe_clients()
+    lines = OAuthProvider(lambda tok: False, lambda email: True, state_path=path).describe_clients()
     today = time.strftime("%Y-%m-%d", time.gmtime())
     for line in lines:
         t.tln("  " + line.replace(today, "<today>"))
