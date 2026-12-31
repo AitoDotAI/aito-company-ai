@@ -37,6 +37,7 @@ Rule 1/2 are untouched: this is transport auth, not reasoning; no prediction, no
 number lives here.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -54,11 +55,20 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
+from .lookups import Lookups, is_master
+
 _CODE_TTL = 300              # an authorization code is valid for 5 min (RFC: short)
 _TOKEN_TTL = 3600           # access-token lifetime; the refresh token renews it
 _REFRESH_TTL = 30 * 24 * 3600   # refresh token lifetime (30 days)
 _PENDING_TTL = 300          # how long a confirmation page stays valid
 _ACTIVE_TTL = 60            # how long "is still an active user" is remembered
+# What we keep of a registration: the fields this server uses. The others are
+# dropped, so nothing we don't know the shape of gets into the state file.
+_CLIENT_FIELDS = {"client_id", "client_id_issued_at", "client_secret", "client_secret_expires_at",
+                  "redirect_uris", "token_endpoint_auth_method", "grant_types",
+                  "response_types", "client_name", "scope"}
+_MAX_NAME = 200             # characters in the name a client gives itself
+_MAX_ADDRESSES = 10         # return addresses one client may register
 
 # Where a code may be sent. Registration is open (claude.ai registers itself), so
 # this list decides who can receive one. Claude's hosted apps share one callback;
@@ -114,10 +124,16 @@ class OAuthProvider:
 
     PENDING_TTL = _PENDING_TTL
 
-    def __init__(self, verify, is_active, now=time.time, state_path=None):
+    def __init__(self, verify, is_active, now=time.time, state_path=None, master=""):
+        self._master = master
         self._verify = verify
         self._is_active = is_active
-        self._active: dict = {}    # email -> (checked at, answer)
+        self._active: dict = {}    # email -> (asked at, answer)
+        self._ended = 0            # how often somebody's connections were ended
+        # two sets: anyone can send an unknown token, and that must not use up the
+        # threads the approved connectors need
+        self._people = Lookups(now=now)
+        self._named = Lookups(now=now)
         self._pending: dict = {}   # request id -> the parked /authorize request
         self._now = now
         self._path = state_path
@@ -141,8 +157,18 @@ class OAuthProvider:
             raise RegistrationError(
                 "invalid_redirect_uri",
                 "only Claude's callback address or a loopback /callback is accepted")
-        self._clients[client_info.client_id] = client_info
-        self._save()
+        if len(client_info.redirect_uris) > _MAX_ADDRESSES:
+            raise RegistrationError(
+                "invalid_client_metadata", f"at most {_MAX_ADDRESSES} redirect_uris are accepted")
+        if len(client_info.client_name or "") > _MAX_NAME:
+            raise RegistrationError(
+                "invalid_client_metadata", f"client_name is longer than {_MAX_NAME} characters")
+        for field in OAuthClientInformationFull.model_fields:
+            if field not in _CLIENT_FIELDS:
+                setattr(client_info, field, None)     # the answer says what is kept
+        with self._all_or_nothing():
+            self._clients[client_info.client_id] = client_info
+            self._save()
 
     # ---- authorization endpoint ------------------------------------------
     async def authorize(self, client, params):
@@ -161,6 +187,17 @@ class OAuthProvider:
         p = self._pending.get(request_id)
         return p if p is not None and p["expires_at"] >= self._now() else None
 
+    def answering(self, request_id, email):
+        """The person pressed Connect in time: a second press is refused, and the
+        request stays while the approval is recorded, however long that takes."""
+        p = self._pending[request_id]
+        p.update(answering=email, expires_at=float("inf"))
+        return p
+
+    def answer_failed(self, p):
+        """It wasn't recorded: they can press again."""
+        p.update(answering=None, expires_at=self._now() + _PENDING_TTL)
+
     def cancel(self, request_id):
         """Drop a parked request; the address that tells the client so."""
         params = self._pending.pop(request_id)["params"]
@@ -168,7 +205,7 @@ class OAuthProvider:
             str(params.redirect_uri), error="access_denied", state=params.state)
 
     def approve(self, request_id, email):
-        """The person pressed Connect: mint a one-time code bound to them, the PKCE
+        """The person pressed Connect, and it is recorded: mint a one-time code bound to them, the PKCE
         challenge and the redirect_uri. The SDK verifies the PKCE verifier and the
         redirect_uri again at /token."""
         p = self._pending.pop(request_id)
@@ -199,8 +236,9 @@ class OAuthProvider:
 
     async def exchange_authorization_code(self, client, authorization_code):
         # one-time use: burn the code before issuing the token pair
-        self._codes.pop(authorization_code.code, None)
-        return self._issue(client.client_id, authorization_code.scopes, authorization_code.subject)
+        with self._all_or_nothing():
+            self._codes.pop(authorization_code.code, None)
+            return self._issue(client.client_id, authorization_code.scopes, authorization_code.subject)
 
     # ---- refresh ----------------------------------------------------------
     async def load_refresh_token(self, client, refresh_token):
@@ -210,15 +248,19 @@ class OAuthProvider:
         if rt.expires_at is not None and rt.expires_at < self._now():
             self._save()           # prunes the expired entries
             return None
-        if not self._may_use(rt.subject):
+        if not await self._may_use(rt.subject):
             return None
+        if self._refresh.get(rt.token) is not rt:
+            return None        # used or ended while we asked: a token works once
         return rt.model_copy(update={"token": refresh_token})
 
     async def exchange_refresh_token(self, client, refresh_token, scopes):
         # rotate both tokens (SDK guidance); requested scopes may only narrow —
         # they were already validated against the grant by the SDK handler.
-        self._forget(refresh_token.token)
-        return self._issue(client.client_id, scopes or refresh_token.scopes, refresh_token.subject)
+        # one change, one save: the old pair goes and the new one comes
+        with self._all_or_nothing():
+            self._drop(refresh_token.token)
+            return self._issue(client.client_id, scopes or refresh_token.scopes, refresh_token.subject)
 
     # ---- resource-server verification (/mcp) -----------------------------
     async def load_access_token(self, token):
@@ -233,12 +275,15 @@ class OAuthProvider:
                 return None
             if await self.get_client(at.client_id) is None:
                 return None        # its client is not (or no longer) accepted
-            if not self._may_use(at.subject):
+            if not await self._may_use(at.subject):
                 return None
+            if self._access.get(at.token) is not at:
+                return None        # ended while we asked
             return at.model_copy(update={"token": token})
         # Not an OAuth token: accept the env-master / named bearer tokens so
         # Claude Code (docs/28) reaches the same surface through this one gate.
-        if self._verify(token):
+        if (is_master(token, self._master)
+                or (await self._named.ask(self._verify, token, key=_hash(token)))[1]):
             return AccessToken(
                 token=token, client_id="bearer", scopes=[], expires_at=None)
         return None
@@ -248,16 +293,36 @@ class OAuthProvider:
         self._forget(token.token)
 
     # ---- helpers ----------------------------------------------------------
-    def _may_use(self, email):
+    async def _may_use(self, email):
         """Is the person who approved this still an active user? A token from
-        before approvals were recorded names nobody and is refused."""
+        before approvals were recorded names nobody and is refused. Others are
+        served while Aito is asked, so the caller must check afterwards that its
+        token is still there."""
         if not email:
             return False
         checked, answer = self._active.get(email, (None, False))
         if checked is None or not 0 <= self._now() - checked < _ACTIVE_TTL:
-            answer = self._is_active(email)     # raises when Aito can't be asked
-            self._active[email] = (self._now(), answer)
+            ended = self._ended
+            # raises when Aito can't be asked, or not in time
+            asked, answer = await self._people.ask(self._is_active, email, key=email)
+            # an answer from before a newer one, or from before the operator ended
+            # this person's connections, is not remembered
+            if ended == self._ended and self._active.get(email, (asked,))[0] <= asked:
+                self._active[email] = (asked, answer)
         return answer
+
+    @contextlib.contextmanager
+    def _all_or_nothing(self):
+        """If the change can't be saved, the old state is back and the client can
+        try again with what it has. Nothing may be awaited inside."""
+        stores = ("_clients", "_codes", "_access", "_refresh", "_pair")
+        before = {name: dict(getattr(self, name)) for name in stores}
+        try:
+            yield
+        except BaseException:
+            for name, store in before.items():
+                setattr(self, name, store)
+            raise
 
     def _issue(self, client_id, scopes, subject):
         access, refresh = _new_token(), _new_token()
@@ -278,7 +343,12 @@ class OAuthProvider:
             scope=" ".join(scopes) if scopes else None)
 
     def _forget(self, token):
-        """Drop a token (given as the secret) and its paired sibling from every store."""
+        self._drop(token)
+        self._save()
+
+    def _drop(self, token):
+        """Take a token (given as the secret) and its paired sibling out of every
+        store; the caller saves."""
         h = _hash(token)
         sibling = self._pair.pop(h, None)
         self._pair.pop(sibling, None)
@@ -286,7 +356,6 @@ class OAuthProvider:
             if t is not None:
                 self._access.pop(t, None)
                 self._refresh.pop(t, None)
-        self._save()
 
     # ---- persistence (COMPANY_AI_OAUTH_STATE) -----------------------------
     def _prune(self):
@@ -363,14 +432,24 @@ class OAuthProvider:
         return sorted(rows.values(), key=lambda x: (x["email"] or "", x["address"]))
 
     def disconnect(self, email) -> int:
-        """Drop every code and token this person approved; how many connections."""
+        """Drop every code and token this person approved, and an approval being
+        recorded; how many connections. Like everything here it must run on the
+        event loop: the stores have no lock."""
         gone = [h for h, t in self._refresh.items() if t.subject == email]
         self._codes = {k: c for k, c in self._codes.items() if c.subject != email}
         for store in (self._access, self._refresh):
             for h in [h for h, t in store.items() if t.subject == email]:
                 del store[h]
+        self._pending = {k: p for k, p in self._pending.items() if p.get("answering") != email}
+        self._ended += 1
         self._active.pop(email, None)
-        self._save()
+        self._people.forget(email)
+        try:
+            self._save()
+        except OSError as e:
+            # ended all the same: only a restart could bring them back
+            raise RuntimeError("the connections are ended, but that could not be saved: "
+                               "try again") from e
         return len(gone)
 
     def _save(self):

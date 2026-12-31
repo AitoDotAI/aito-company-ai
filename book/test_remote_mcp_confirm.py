@@ -22,6 +22,7 @@ from book.test_remote_mcp_oauth import (
     MASTER, PERSON, PUBLIC, REDIRECT, _ACC, _INIT, _cfg, _connect, _mcp_status, _pkce, answer_page)
 from company_ai import api, confirm, remotemcp
 from company_ai.api import create_app
+from company_ai.lookups import KEEP_FAILURE
 from company_ai.mcpoauth import _ACTIVE_TTL, OAuthProvider, _hash
 
 LOOPBACK = "http://localhost:54321/callback"
@@ -193,6 +194,7 @@ async def test_a_token_works_only_while_its_person_is_a_user(t: bt.TestCaseRun) 
     unknown = await state()
     t.tln(f"Aito can't be asked               {unknown}")
     active["answer"] = False
+    clock["now"] += KEEP_FAILURE         # a failure is remembered that long
     removed = await state()
     t.tln(f"no longer an active user          {removed}")
     p.disconnect("somebody.else@example.com")

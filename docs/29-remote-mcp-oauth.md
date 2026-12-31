@@ -68,6 +68,18 @@ addresses are not accepted, also for clients already in the state file. The
 start-up log lists each client with its address and dates. Another MCP client
 needs its address added in `mcpoauth.py`.
 
+**Size.** Anyone can register a client, so one registration is at most 8 KB, with
+a name of at most 200 characters and at most 10 addresses. A larger one gets an
+error that names the limit, and nothing is stored. Only the fields this server
+uses are kept; the answer to the client shows which.
+
+**A slow database.** Whether somebody is an active user, whether a named token is
+valid, and who is asking are questions to Aito. They run in a few worker threads of
+their own (`src/company_ai/lookups.py`: 8 at a time, 5 seconds), so one slow answer
+no longer holds up the server. Too late is an error, never a refusal. A failure is
+repeated from memory for 3 seconds. The master token needs no question, and the
+configured operator can still end connections.
+
 ## The flow (what claude.ai walks through)
 
 1. `POST /mcp` → `401` with a `WWW-Authenticate` header pointing at the
@@ -164,7 +176,9 @@ refresh rotation. Secrets are random, so the snapshot records structure and
 outcomes, not values.
 
 `book/test_remote_mcp_confirm.py` covers the page and who a token belongs to;
-`book/test_remote_mcp_addresses.py` the return addresses.
+`book/test_remote_mcp_addresses.py` the return addresses;
+`book/test_remote_mcp_registration.py` what a registration may contain, a flood
+of them, slow lookups, and connections ended while something is under way.
 
 Restarts: a login made on one app instance still reaches `/mcp` and still
 refreshes on a new instance over the same state file, while an in-memory restart
