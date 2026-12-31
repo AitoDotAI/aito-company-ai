@@ -13,6 +13,7 @@ ranking) is the parked second step — docs/23, `.ai/tasks/09`.
 
 import logging
 import re
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -68,6 +69,9 @@ _VIEW = {"type": "view", "as": {"union": [
 _VIEW_SOURCES = [part["from"] for part in _VIEW["as"]["union"]]
 
 
+_building = threading.Lock()
+
+
 def _view_exists(client: AitoClient) -> bool:
     return "search_items" in client.get_schema()["schema"]
 
@@ -76,7 +80,9 @@ def ensure_index(client: AitoClient) -> dict | None:
     """Build the view if it's missing; otherwise leave it. Called before serving
     a search so a fresh instance searches something."""
     if not _view_exists(client):
-        return build_index(client)
+        with _building:                      # two searches at once build it once
+            if not _view_exists(client):
+                return build_index(client)
     return None
 
 

@@ -1,0 +1,7 @@
+[Unit]
+Description=Company AI — a ticket for each scheduled job that is failing
+Documentation=file://%h/aito-company-ai/docs/21-backups.md
+
+[Service]
+Type=oneshot
+ExecStart=%h/aito-company-ai/ops/jobs-check.sh

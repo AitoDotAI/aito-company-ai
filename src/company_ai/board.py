@@ -18,8 +18,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import clock
-from . import (analytics, changelog, deals, decisions, experiments, funnels, queries,
-               schema, scorer, todos)
+from . import (analytics, changelog, deals, decisions, documents, experiments, funnels,
+               queries, schema, scorer, sheet, todos)
 from .aito import AitoClient
 from .config import REPO_ROOT, Config
 from .llm import make_client
@@ -43,9 +43,57 @@ def _funnels(client, as_of):
     return out
 
 
+# Finnish public holidays on weekdays, and the eves when offices are closed.
+# Kept by hand: a year that isn't here is reported as unknown, never as free of
+# holidays.
+HOLIDAYS = {2027: {
+    "2027-01-01": "New Year's Day", "2027-01-06": "Epiphany (loppiainen)",
+    "2027-03-26": "Good Friday", "2027-03-29": "Easter Monday",
+    "2027-05-06": "Ascension Day (helatorstai)", "2027-06-25": "Midsummer Eve",
+    "2027-12-06": "Independence Day", "2027-12-24": "Christmas Eve",
+}}
+CALL_DAYS = ("tue", "wed")
+RULES_TOPIC = "week-rules"
+
+
+def _week(client, as_of):
+    """The working week after `as_of`, with its public holidays."""
+    monday = as_of + timedelta(days=7 - as_of.weekday())
+    days = [monday + timedelta(days=i) for i in range(5)]
+    unknown = sorted({d.year for d in days} - set(HOLIDAYS))
+    return {"today": as_of.isoformat(),
+            "holidays": f"not known for {', '.join(map(str, unknown))}" if unknown else "known",
+            "days": [{"date": d.isoformat(), "weekday": schema.WEEKDAYS[d.weekday()],
+                      **({"holiday": name} if (name := HOLIDAYS.get(d.year, {}).get(d.isoformat())) else {})}
+                     for d in days]}
+
+
 def _who(client, as_of):
-    return {w: queries.who_to_call(client, w, top_n=5, as_of=as_of).derived
-            for w in schema.call_windows()}
+    """Aito's call queue for the coming week: five per window on each call day.
+    Asked for that day, not for the weekend the plan is written on."""
+    return [{"date": d["date"], "weekday": d["weekday"], "window": w,
+             "hours": f"{w[:2]}:{w[2:]}-{int(w[:2]) + 2:02d}:00",     # as schema.window_for
+             "contacts": queries.who_to_call(client, w, top_n=5,
+                                             as_of=date.fromisoformat(d["date"])).derived}
+            for d in _week(client, as_of)["days"]
+            if d["weekday"] in CALL_DAYS and "holiday" not in d
+            for w in schema.call_windows()]
+
+
+def _week_rules(client, as_of):
+    """The operator's own rules for the week: the document with the topic
+    `week-rules`. It is personal, so it is kept in Aito and not in this repo."""
+    docs = documents.feed(client, topic=RULES_TOPIC, fields=["title", "body"]).derived["documents"]
+    assert len(docs) <= 1, (f"{len(docs)} documents have the topic {RULES_TOPIC!r}, expected one: "
+                            f"{sorted(d['title'] for d in docs)}")
+    if not docs:
+        return {"text": None, "note": f"no document with the topic {RULES_TOPIC!r}"}
+    return {"text": docs[0]["body"], "updated": docs[0].get("updated")}
+
+
+def _overdue(client, as_of):
+    owed = sheet.overdue_commitments(client, today=as_of)
+    return {k: owed[k] for k in ("commitments", "count")}
 
 
 # What week prep reads of the board (the CPO's call, 29.12.2026,
@@ -103,6 +151,9 @@ def _todos_now(client, as_of):
 # a read name -> a callable(client, as_of) -> JSON-able Aito facts. The
 # predictive logic lives inside each call (in Aito), never here.
 READS = {
+    "week": _week,
+    "week_rules": _week_rules,
+    "overdue_commitments": _overdue,
     "deal_pipeline": lambda c, a: deals.pipeline(c, as_of=a).derived,
     "experiment_board": lambda c, a: experiments.board(c).derived,
     "decision_scorecard": lambda c, a: decisions.scorecard(c).derived,
@@ -174,7 +225,7 @@ def assemble(prompt_name: str, mode: str, facts: dict) -> tuple[str, str]:
     return system, user
 
 
-WEEK_PREP_READS = ["todos_now", "todos_area", "deal_pipeline", "experiment_board",
+WEEK_PREP_READS = ["week", "week_rules", "overdue_commitments", "who_to_call", "todos_now", "todos_area", "deal_pipeline", "experiment_board",
                    "funnel", "score_post", "what_changed"]
 
 COMPOSERS = {

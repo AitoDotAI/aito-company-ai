@@ -17,6 +17,8 @@ calling the same tools, now over HTTPS instead of stdio. Rule 2 still owns every
 number (the tools are the same Aito-backed queries).
 """
 
+import functools
+
 from mcp.server.auth import routes as _auth_routes
 from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.settings import (
@@ -28,18 +30,22 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
+from . import confirm, turns
+from .lookups import Lookups, is_master
 from .mcpoauth import OAuthProvider
 from .server import mcp
 
 # Paths the OAuth-enabled MCP Starlette app owns (the SDK registers these at
 # absolute paths). api.py routes them to the MCP app ahead of the SPA catch-all.
-# `/authorize` stays *behind* Easy Auth (the Microsoft login is the gate); the
+# `/authorize` and its page stay *behind* Easy Auth (it says who is asking); the
 # rest are Easy-Auth-excluded server-to-server / public-metadata endpoints.
 OAUTH_PATHS = [
     "/authorize", "/token", "/register", "/revoke",
     "/.well-known/oauth-authorization-server",
     "/.well-known/oauth-protected-resource",
 ]
+
+MAX_REGISTRATION = 8 * 1024     # bytes in one client registration (docs/29)
 
 # Tools kept OFF the remote surface (they stay on the local stdio server). This
 # mirrors the API's operator-only set (docs/27 role_guard): the remote agent —
@@ -60,9 +66,11 @@ class BearerAuth:
     token or an active named token — see tokens.verify). Non-HTTP scopes
     (lifespan) pass straight through so the session manager still starts."""
 
-    def __init__(self, app, verify):
+    def __init__(self, app, verify, master=""):
+        self._master = master
         self.app = app
         self._verify = verify
+        self._named = Lookups()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -70,7 +78,8 @@ class BearerAuth:
         headers = dict(scope.get("headers") or [])
         auth = headers.get(b"authorization", b"").decode()
         token = auth[7:] if auth[:7].lower() == "bearer " else ""
-        if not self._verify(token):
+        if not (is_master(token, self._master)
+                or (await self._named.ask(self._verify, token))[1]):
             response = JSONResponse(
                 {"error": "unauthorized"}, status_code=401,
                 headers={"WWW-Authenticate": 'Bearer realm="aito-company-ai"'})
@@ -78,9 +87,71 @@ class BearerAuth:
         return await self.app(scope, receive, send)
 
 
+def limit_registration(app):
+    """ASGI middleware: /register is open to anyone, and what it is sent is stored,
+    so a body over MAX_REGISTRATION bytes is refused before it is read in full."""
+    async def wrapped(scope, receive, send):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != "/register":
+            return await app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if len(body) > MAX_REGISTRATION:
+                response = JSONResponse(
+                    {"error": "invalid_client_metadata",
+                     "error_description": f"a registration is at most {MAX_REGISTRATION} bytes"},
+                    # as the SDK answers here, so a web client can read it
+                    status_code=413, headers={"Access-Control-Allow-Origin": "*"})
+                return await response(scope, receive, send)
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        return await app(scope, replay, send)
+
+    return wrapped
+
+
+# Tools that write nothing an earlier write could change, so they need not take
+# turns (turns.py). A tool that isn't here takes turns: a new one is safe, if
+# slower. `run_routine` asks the language model, which may take a minute.
+READS = {
+    "account_sheet", "briefing", "classify_todo", "company_detail", "company_list",
+    "deal_pipeline", "decision_scorecard", "document_diary", "document_read", "document_topics",
+    "documents_list", "engagement_kpis", "experiment_board", "fact_ledger", "find_todos", "flow_board",
+    "funnel", "graph_questions", "graph_search", "harvest_queue", "list_channels", "list_facts",
+    "list_materials", "list_posts", "list_users", "my_work", "opener_context",
+    "overdue_commitments", "predict", "prepare_routine", "recent_changes", "relate",
+    "routines_board", "run_routine", "score_post", "search", "segment_360", "tech_tree",
+    "todo_read", "todos_area", "todos_now", "unanswered_accounts", "waiting_list", "web_digest",
+    "web_kpis", "web_paths", "web_paths_to", "web_traffic", "what_changed", "who_to_call",
+    "who_to_reach",
+}
+
+
+def _off_the_loop(name, tool):
+    """The SDK calls a plain `def` tool on the event loop, where one slow query
+    would hold up the dashboard and every other request."""
+    run = turns.read if name in READS else turns.write
+
+    @functools.wraps(tool)
+    async def threaded(*args, **kwargs):
+        return await run(tool, *args, **kwargs)
+    return threaded
+
+
 def _harden():
-    """Shared setup for both build paths: drop the destructive tools and relax
-    DNS-rebinding host protection (this endpoint is public, proxy-fronted, and
+    """Shared setup for both build paths: drop the destructive tools, run the
+    others in worker threads, and relax DNS-rebinding host protection (this endpoint is public, proxy-fronted, and
     bearer/OAuth-gated — the localhost-only default would reject the real Host
     header behind the deployment's proxy)."""
     for name in REMOTE_DENY:
@@ -88,6 +159,9 @@ def _harden():
             mcp._tool_manager.remove_tool(name)
         except Exception:
             pass  # already absent — nothing to remove
+    for tool in mcp._tool_manager.list_tools():
+        if not tool.is_async:       # so a second build doesn't wrap it again
+            tool.fn, tool.is_async = _off_the_loop(tool.name, tool.fn), True
     mcp.settings.transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=False)
     # clear any auth left on the shared instance from a prior build (tests build
@@ -133,7 +207,7 @@ def _advertise_public_clients():
     _auth_routes.build_metadata = _patched
 
 
-def build(verify):
+def build(verify, master=""):
     """Build the bearer-only remote MCP ASGI app (docs/26). Removes the
     destructive tools and wraps the MCP stream handler in the bearer gate
     (`verify(token) -> bool`). Returns (session_manager, guarded_app, owned):
@@ -146,10 +220,11 @@ def build(verify):
     _harden()
     mcp.streamable_http_app()          # (re)builds the session manager with the settings
     raw = StreamableHTTPASGIApp(mcp._session_manager)
-    return mcp.session_manager, BearerAuth(raw, verify), ["/mcp"]
+    return mcp.session_manager, BearerAuth(raw, verify, master), ["/mcp"]
 
 
-def build_oauth(verify, public_url, state_path=""):
+def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_approve,
+                master=""):
     """Build the OAuth-enabled remote MCP app (docs/29) for claude.ai's connector.
 
     `public_url` is the app's public HTTPS origin (e.g. https://ai.example.com); it
@@ -159,17 +234,20 @@ def build_oauth(verify, public_url, state_path=""):
     both OAuth-issued tokens AND the env-master / named bearer tokens
     (`verify`, docs/28), so Claude Code keeps working through the same gate.
 
-    Returns (session_manager, app, owned): `app` is the SDK's Starlette app
+    Returns (session_manager, app, owned, provider): `app` is the SDK's Starlette app
     (auth routes + guarded `/mcp`); `owned` is the set of path prefixes the caller
     must route to it ahead of the SPA. No BearerAuth wrapper here — the SDK's
     RequireAuthMiddleware is the gate.
 
     `state_path` (COMPANY_AI_OAUTH_STATE) makes the provider keep clients and
     hashed tokens in that file, so a restart does not log the connector out;
-    empty keeps them in memory."""
+    empty keeps them in memory.
+
+    `identify`, `on_approve` (confirm.py) and `is_active` (OAuthProvider) tie each
+    connector to the person who approved it."""
     _harden()
     _advertise_public_clients()
-    provider = OAuthProvider(verify, state_path=state_path or None)
+    provider = OAuthProvider(verify, is_active, state_path=state_path or None, master=master)
     issuer = public_url.rstrip("/")
     mcp.settings.auth = AuthSettings(
         issuer_url=issuer,
@@ -183,4 +261,6 @@ def build_oauth(verify, public_url, state_path=""):
     mcp._auth_server_provider = provider
     mcp._token_verifier = ProviderTokenVerifier(provider)
     app = mcp.streamable_http_app()    # builds session manager + auth routes + /mcp gate
-    return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS]
+    app.router.routes.append(confirm.route(provider, issuer, identify, on_approve))
+    app = limit_registration(confirm.remember_browser(app, provider, issuer))
+    return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS], provider

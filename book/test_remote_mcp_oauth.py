@@ -10,8 +10,8 @@ refused. Secrets (tokens, client_id, timestamps) are random, so the snapshot
 records structure and outcomes, not the values.
 
 In production /authorize sits *behind* Entra Easy Auth (the Microsoft login is
-the real gate); here there is no Easy Auth, so the handler runs directly — which
-is exactly the OAuth logic this test is meant to pin down.
+the login); here there is no Easy Auth, so the tests set the identity header
+themselves and answer the confirmation page (book/test_remote_mcp_confirm.py).
 """
 
 import base64
@@ -19,9 +19,11 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import tempfile
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import booktest as bt
@@ -33,6 +35,7 @@ from company_ai.config import Config
 from company_ai.mcpoauth import OAuthProvider
 
 MASTER = "test-mcp-token-abc123"
+PERSON = "op@example.com"
 PUBLIC = "http://localhost:8770"
 REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 _ACC = "application/json, text/event-stream"
@@ -42,7 +45,21 @@ _INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
 
 
 def _cfg() -> Config:
-    return dataclasses.replace(Config.from_env(), mcp_token=MASTER, public_url=PUBLIC)
+    return dataclasses.replace(Config.from_env(), mcp_token=MASTER, public_url=PUBLIC,
+                               operator_email=PERSON, identity_header="X-Auth-Request-Email")
+
+
+def answer_page(c: TestClient, authz, answer: str = "connect", person: str = PERSON,
+                origin: str = PUBLIC):
+    """Open the confirmation page /authorize sent us to, and press a button on it.
+    The change log is a stub here, so the sign-in tests need no Aito."""
+    who = {"X-Auth-Request-Email": person}
+    page = c.get(authz.headers["location"], headers=who)
+    fields = dict(re.findall(r'type=hidden name=(\w+) value="([^"]*)"', page.text))
+    with mock.patch("company_ai.changelog.record") as record:
+        r = c.post("/authorize/confirm", data={**fields, "answer": answer},
+                   headers={**who, "Origin": origin}, follow_redirects=False)
+    return page, r, record
 
 
 def _pkce() -> tuple[str, str]:
@@ -100,16 +117,19 @@ def test_full_authorization_code_flow(t: bt.TestCaseRun) -> None:
         t.tln(f"client_id issued          → {bool(client_id)}")
         t.tln(f"redirect_uris echoed      → {reg.json()['redirect_uris']}")
 
-        t.h1("2. authorize with PKCE → 302 back to the client with a code")
+        t.h1("2. authorize with PKCE → the confirmation page → back to the client with a code")
         verifier, challenge = _pkce()
         authz = c.get("/authorize", params={
             "response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
             "code_challenge": challenge, "code_challenge_method": "S256",
             "state": "xyz"}, follow_redirects=False)
+        first, authz = authz, answer_page(c, authz)[1]
         loc = urlparse(authz.headers.get("location", ""))
         q = parse_qs(loc.query)
         code = q.get("code", [""])[0]
-        t.tln(f"GET /authorize            → {authz.status_code}")
+        t.tln(f"GET /authorize            → {first.status_code} to "
+              f"{urlparse(first.headers['location']).path}")
+        t.tln(f"Connect pressed           → {authz.status_code}")
         t.tln(f"redirect host+path        → {loc.scheme}://{loc.netloc}{loc.path}")
         t.tln(f"state preserved           → {q.get('state') == ['xyz']}")
         t.tln(f"code returned             → {bool(code)}")
@@ -131,6 +151,7 @@ def test_full_authorization_code_flow(t: bt.TestCaseRun) -> None:
             "response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
             "code_challenge": challenge, "code_challenge_method": "S256"},
             follow_redirects=False)
+        authz2 = answer_page(c, authz2)[1]
         code2 = parse_qs(urlparse(authz2.headers["location"]).query)["code"][0]
         bad = c.post("/token", data={
             "grant_type": "authorization_code", "code": code2, "redirect_uri": REDIRECT,
@@ -159,11 +180,27 @@ def test_full_authorization_code_flow(t: bt.TestCaseRun) -> None:
         t.tln(f"POST /token (refresh)     → {rt.status_code}")
         t.tln(f"new access token issued   → {bool(new_access) and new_access != access}")
 
-    assert authz.status_code == 302 and tok.status_code == 200
+    assert first.status_code == 302 and authz.status_code == 303 and tok.status_code == 200
     assert bad.status_code == 400
     assert oauth_ok == 200 and master_ok == 200
     assert none_401 == 401 and wrong_401 == 401
     assert rt.status_code == 200 and new_access and new_access != access
+
+
+def test_opening_authorize_never_hands_out_a_code(t: bt.TestCaseRun) -> None:
+    """A signed-in person who merely opens the link has granted nothing."""
+    with TestClient(create_app(_cfg())) as c:
+        client_id = c.post("/register", json={
+            "client_name": "claude-connector", "redirect_uris": [REDIRECT],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"], "token_endpoint_auth_method": "none"}).json()["client_id"]
+        r = c.get("/authorize", headers={"X-Auth-Request-Email": PERSON}, params={
+            "response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
+            "code_challenge": _pkce()[1], "code_challenge_method": "S256"}, follow_redirects=False)
+    handed_out = "code" in parse_qs(urlparse(r.headers.get("location", "")).query)
+    t.h1("GET /authorize by a signed-in person")
+    t.tln(f"status {r.status_code}, a code in the redirect: {handed_out}")
+    assert not handed_out
 
 
 # --- restarts (COMPANY_AI_OAUTH_STATE) -------------------------------------
@@ -183,6 +220,7 @@ def _connect(c: TestClient) -> tuple[str, str, str]:
         "response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
         "code_challenge": challenge, "code_challenge_method": "S256"},
         follow_redirects=False)
+    authz = answer_page(c, authz)[1]
     code = parse_qs(urlparse(authz.headers["location"]).query)["code"][0]
     body = c.post("/token", data={
         "grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
@@ -255,7 +293,7 @@ async def test_expired_tokens_are_pruned_and_a_bad_file_is_loud(t: bt.TestCaseRu
         return clock["now"]
 
     def provider():
-        return OAuthProvider(lambda tok: False, now=now, state_path=path)
+        return OAuthProvider(lambda tok: False, lambda email: True, now=now, state_path=path)
 
     def counts():
         with open(path, encoding="utf-8") as f:
@@ -267,7 +305,7 @@ async def test_expired_tokens_are_pruned_and_a_bad_file_is_loud(t: bt.TestCaseRu
         client_id="c1", redirect_uris=[REDIRECT], token_endpoint_auth_method="none")
     p = provider()
     await p.register_client(client)
-    issued = p._issue("c1", [])
+    issued = p._issue("c1", [], PERSON)
 
     t.h1("expiry is applied when the file is read back")
     t.tln(f"issued                         → {counts()}")
@@ -289,9 +327,9 @@ async def test_expired_tokens_are_pruned_and_a_bad_file_is_loud(t: bt.TestCaseRu
     # refreshes. Forgetting the pair on expiry used to delete the refresh token
     # at that moment, so the refresh failed and the connector had to sign in.
     clock["now"] = 1_000_000.0
-    mem = OAuthProvider(lambda tok: False, now=now)          # in memory, no restart
+    mem = OAuthProvider(lambda tok: False, lambda email: True, now=now)          # in memory, no restart
     await mem.register_client(client)
-    pair = mem._issue("c1", [])
+    pair = mem._issue("c1", [], PERSON)
     clock["now"] += 2 * 3600
     expired = await mem.load_access_token(pair.access_token)
     still = await mem.load_refresh_token(client, pair.refresh_token)

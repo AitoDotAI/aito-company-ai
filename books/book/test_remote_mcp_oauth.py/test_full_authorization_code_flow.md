@@ -4,9 +4,10 @@ POST /register            → 201
 client_id issued          → True
 redirect_uris echoed      → ['https://claude.ai/api/mcp/auth_callback']
 
-# 2. authorize with PKCE → 302 back to the client with a code
+# 2. authorize with PKCE → the confirmation page → back to the client with a code
 
-GET /authorize            → 302
+GET /authorize            → 302 to /authorize/confirm
+Connect pressed           → 303
 redirect host+path        → https://claude.ai/api/mcp/auth_callback
 state preserved           → True
 code returned             → True

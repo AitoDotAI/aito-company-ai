@@ -18,25 +18,48 @@ and the discovery metadata. We implement only the **provider** — storage plus
 the minting of codes and tokens (`src/company_ai/mcpoauth.py`, ~150 lines). The
 wiring lives in `remotemcp.build_oauth` and the dispatcher in `api.py`.
 
-## The security boundary is Microsoft, not this code
+## The login says who, the page asks whether
 
-`/authorize` runs **behind** Entra Easy Auth. An unauthenticated browser hitting
-it is bounced to the Microsoft login first; only after signing into the tenant
-does the request reach `authorize()`. So **reaching the handler *is* the
-authorization** — there is no consent screen and no second identity system, and
-that is deliberate: the remote surface is the same read+safe-write set for any
-operator the tenant already trusts (the same rationale as the named tokens).
+`/authorize` runs **behind** the login (Entra Easy Auth, or another proxy that
+sets the identity header, docs/27). An unauthenticated browser goes to the
+Microsoft login first. `authorize()` then grants nothing: it parks the request
+for five minutes and sends the browser to `/authorize/confirm`
+(`src/company_ai/confirm.py`), behind the same login. The page says what gets
+access and as whom. A code is minted only when the person presses Connect, once,
+in the browser that started the request. The approval goes into the change log
+first (docs/22, entity `connector`).
+
+- **Who can approve:** an active user of the app, or the configured operator.
+  Somebody signed in without a user row can't.
+- **Tokens carry the approver's email** and work only while they are an active
+  user, or the configured operator, who needs no user row. The answer is
+  remembered for a minute, so removing a user takes up to a minute to reach their
+  connectors; ending the connection is immediate. If Aito can't be asked, the
+  request fails as an error, so an outage does not log connectors out.
+- **Deactivating a user pauses their connections, it doesn't end them:** if they
+  become active again while a token is still valid, it works again. To end them
+  for good, end the connection.
+- **How long:** a connection lasts 30 days after its last refresh. Each refresh
+  starts a new 30 days, so one in use has no end of its own.
+- **Tokens from before this page** name nobody and are refused: connect once more.
+- **Ending a connection:** the operator lists them with `GET /api/connectors`
+  and ends a person's with `DELETE /api/connectors/{email}`. There is no view for
+  it yet. Named tokens (docs/28) are separate.
 
 Everything else is protected by the OAuth machinery itself and is therefore
 Easy-Auth-**excluded** (server-to-server or public metadata, no browser session):
 
 | Path | Easy Auth | Why |
 |------|-----------|-----|
-| `/authorize` | **gated** | the Microsoft login is the real gate |
+| `/authorize`, `/authorize/confirm` | **gated** | who is asking comes from the login |
 | `/token`, `/register`, `/revoke` | excluded | server-to-server; PKCE + one-time code protect them |
 | `/.well-known/oauth-authorization-server` | excluded | public discovery metadata |
-| `/.well-known/oauth-protected-resource/mcp` | excluded | public discovery metadata |
-| `/mcp` | excluded | gated by the OAuth/bearer token, verified in-app |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp` | excluded | public discovery metadata |
+| `/mcp`, `/mcp/` | excluded | gated by the OAuth/bearer token, verified in-app |
+
+**No handler under an excluded path may read the identity header.** Nobody has
+logged in there, so the header could be the caller's own. `/mcp` goes by its
+token. `book/test_remote_mcp_confirm.py` fails if one starts to.
 
 **Return addresses.** A client registers with Claude's callback
 (`https://claude.ai/api/mcp/auth_callback`) or Claude Code's loopback
@@ -44,6 +67,18 @@ Easy-Auth-**excluded** (server-to-server or public metadata, no browser session)
 addresses are not accepted, also for clients already in the state file. The
 start-up log lists each client with its address and dates. Another MCP client
 needs its address added in `mcpoauth.py`.
+
+**Size.** Anyone can register a client, so one registration is at most 8 KB, with
+a name of at most 200 characters and at most 10 addresses. A larger one gets an
+error that names the limit, and nothing is stored. Only the fields this server
+uses are kept; the answer to the client shows which.
+
+**A slow database.** Whether somebody is an active user, whether a named token is
+valid, and who is asking are questions to Aito. They run in a few worker threads of
+their own (`src/company_ai/lookups.py`: 8 at a time, 5 seconds), so one slow answer
+no longer holds up the server. Too late is an error, never a refusal. A failure is
+repeated from memory for 3 seconds. The master token needs no question, and the
+configured operator can still end connections.
 
 ## The flow (what claude.ai walks through)
 
@@ -53,7 +88,8 @@ needs its address added in `mcpoauth.py`.
    (this app). Fetch `/.well-known/oauth-authorization-server` → the endpoint map.
 3. `POST /register` (dynamic client registration) → a `client_id`.
 4. Open `/authorize?...&code_challenge=...` in your browser → Easy Auth ensures
-   you're signed in → `302` back to claude.ai with a one-time `code`.
+   you're signed in → the confirmation page → Connect → back to claude.ai with a
+   one-time `code`.
 5. `POST /token` with the code + PKCE `code_verifier` → an `access_token` (1 h)
    and a `refresh_token` (30 d).
 6. `POST /mcp` with `Authorization: Bearer <access_token>` → the session runs.
@@ -125,18 +161,24 @@ now drops only the expired token; revocation and rotation still drop both.
   it on the persistent `/home` share, e.g. `/home/company-ai/oauth-state.json`
   (the folder is created on first write). Anywhere outside `/home` is wiped by a
   restart, which defeats the point. Empty = in memory.
-- **Easy Auth** — add the excluded paths in the table above (all but
-  `/authorize`). This is an Azure setting the operator applies; the app never
+- **Easy Auth** — exclude only the paths marked excluded in the table above.
+  `/authorize` and `/authorize/confirm` must stay behind the login: who is asking
+  comes from there. This is an Azure setting the operator applies; the app never
   changes its own auth config.
 
 ## Tested
 
 `book/test_remote_mcp_oauth.py` drives the whole flow against `TestClient` (no
-Easy Auth, no live Aito): discovery metadata, DCR, `/authorize`→302→code,
+Easy Auth, no live Aito): discovery metadata, DCR, `/authorize`→page→code,
 `/token` with PKCE, a wrong-verifier rejection, `/mcp` accepting **both** the
 OAuth token and the named/master token while refusing bad/absent ones, and a
 refresh rotation. Secrets are random, so the snapshot records structure and
 outcomes, not values.
+
+`book/test_remote_mcp_confirm.py` covers the page and who a token belongs to;
+`book/test_remote_mcp_addresses.py` the return addresses;
+`book/test_remote_mcp_registration.py` what a registration may contain, a flood
+of them, slow lookups, and connections ended while something is under way.
 
 Restarts: a login made on one app instance still reaches `/mcp` and still
 refreshes on a new instance over the same state file, while an in-memory restart

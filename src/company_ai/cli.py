@@ -146,6 +146,13 @@ def main() -> None:
                              "pending deletes pile up until this runs")
     cp.add_argument("--all", action="store_true",
                     help="include the append-only logs (nightly); default skips them (hourly)")
+    jc = sub.add_parser("jobs-check",
+                        help="file or update a ticket for each scheduled job that is failing "
+                             "(docs/21); dry run unless --apply")
+    jc_do = jc.add_mutually_exclusive_group()
+    jc_do.add_argument("--apply", action="store_true", help="write the tickets")
+    jc_do.add_argument("--setup", action="store_true",
+                       help="once per machine: pin this instance and add the routine that shows the last check")
     pw = sub.add_parser("pull-web",
                         help="pull aito.ai visits from Amplitude into web_sessions (docs/35); "
                              "keys AMPLITUDE_API_KEY/AMPLITUDE_SECRET_KEY in the env file")
@@ -216,7 +223,7 @@ def main() -> None:
                   "load-all", "clear", "export", "export-all", "board-run",
                   "reindex-search",
                   "routines-run", "log", "complete", "archive", "backup", "restore",
-                  "import-engagements", "compact", "pull-web", "forget-web-visitor",
+                  "import-engagements", "compact", "jobs-check", "pull-web", "forget-web-visitor",
                   "apply-content-map"}
     if args.command in WRITE_CMDS:
         _echo_target(config)
@@ -548,6 +555,23 @@ def main() -> None:
             total += ms
             print(f"{table:20} {ms:8.0f} ms")
         print(f"compacted in {total / 1000:.1f} s")
+    elif args.command == "jobs-check":
+        from . import jobs
+        from .config import REPO_ROOT
+        directory, host = REPO_ROOT / ".jobs", instance_host(config.instance_url)
+        if args.setup:
+            print("\n".join(jobs.setup(client, directory, host)))
+            return
+        if args.apply:
+            jobs.require_pinned(directory, host)
+        report = jobs.check(client, directory, datetime.now().astimezone(), apply=args.apply)
+        for line in report.said or ["nothing to say"]:
+            print(line)
+        if report.problems:
+            raise SystemExit("\n".join(f"✗ {p}" for p in report.problems))
+        if args.apply:
+            jobs.show_checked(client, directory, date.today())
+        print("jobs checked")
     elif args.command == "import-engagements":
         import time
         from . import backups, engagements
