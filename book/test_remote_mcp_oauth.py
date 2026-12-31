@@ -49,6 +49,11 @@ def _cfg() -> Config:
                                operator_email=PERSON, identity_header="X-Auth-Request-Email")
 
 
+def nobody(self, request):
+    """An Aito that answers, and knows no user and no named token."""
+    return {"hits": [], "total": 0}
+
+
 def answer_page(c: TestClient, authz, answer: str = "connect", person: str = PERSON,
                 origin: str = PUBLIC):
     """Open the confirmation page /authorize sent us to, and press a button on it.
@@ -102,6 +107,7 @@ def test_discovery_metadata(t: bt.TestCaseRun) -> None:
     assert "none" not in a["revocation_endpoint_auth_methods_supported"]
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_full_authorization_code_flow(t: bt.TestCaseRun) -> None:
     app = create_app(_cfg())
     with TestClient(app) as c:
@@ -209,7 +215,7 @@ def test_opening_authorize_never_hands_out_a_code(t: bt.TestCaseRun) -> None:
 # the clients and the HASHED tokens survive: these tests restart the app, or the
 # provider, on the same file and check the connector is still logged in.
 
-def _connect(c: TestClient) -> tuple[str, str, str]:
+def _connect(c: TestClient, person: str = PERSON) -> tuple[str, str, str]:
     """Register, authorize and exchange: what the connector does once."""
     client_id = c.post("/register", json={
         "client_name": "claude-connector", "redirect_uris": [REDIRECT],
@@ -220,7 +226,7 @@ def _connect(c: TestClient) -> tuple[str, str, str]:
         "response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT,
         "code_challenge": challenge, "code_challenge_method": "S256"},
         follow_redirects=False)
-    authz = answer_page(c, authz)[1]
+    authz = answer_page(c, authz, person=person)[1]
     code = parse_qs(urlparse(authz.headers["location"]).query)["code"][0]
     body = c.post("/token", data={
         "grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT,
@@ -234,6 +240,7 @@ def _mcp_status(c: TestClient, token: str) -> int:
         "Content-Type": "application/json"}).status_code
 
 
+@mock.patch("company_ai.aito.AitoClient.query", nobody)
 def test_login_survives_a_restart(t: bt.TestCaseRun) -> None:
     folder = tempfile.mkdtemp(prefix="oauth-state-")
     path = os.path.join(folder, "sub", "oauth-state.json")   # its folder does not exist yet

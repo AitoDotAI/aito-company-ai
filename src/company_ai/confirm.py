@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route
 
-from .lookups import Lookups
+from .lookups import RETRY_AFTER, Lookups, StoreUnavailable
 
 PATH = "/authorize/confirm"
 
@@ -85,14 +85,17 @@ def route(provider, issuer: str, identify, on_approve) -> Route:
     records = Lookups(timeout=None)
 
     def refuse(why: str, status: int) -> HTMLResponse:
-        return _page("Not connected", f"<p>{why}</p>", status)
+        page = _page("Not connected", f"<p>{why}</p>", status)
+        if status == 503:
+            page.headers.update(RETRY_AFTER)
+        return page
 
     async def handle(request):
         try:
             _, email = await people.ask(identify, request.headers)
-        except TimeoutError:
-            return refuse("We can't check who you are right now, because the database is slow. "
-                          "Try again in a moment.", 503)
+        except StoreUnavailable:
+            return refuse("We can't check who you are right now, because the database doesn't "
+                          "answer. Try again in a moment.", 503)
         if not email:
             return refuse("Your account is not a user of this Company AI.", 403)
         form = await request.form() if request.method == "POST" else None
@@ -133,8 +136,11 @@ def route(provider, issuer: str, identify, on_approve) -> Route:
             provider.answering(request_id, email)
             try:
                 await records.ask(on_approve, email, address)
-            except BaseException:
+            except BaseException as e:
                 provider.answer_failed(p)
+                if isinstance(e, StoreUnavailable):
+                    return refuse("Your approval couldn't be saved, because the database doesn't "
+                                  "answer. Go back and press Connect again in a moment.", 503)
                 raise
             if provider.pending(request_id) is not p:
                 return refuse("The operator ended your connections meanwhile. "

@@ -9,9 +9,7 @@ touches the big tables. No prediction here — plumbing (rule 2).
 
 from dataclasses import dataclass, field
 
-import requests
-
-from .aito import AitoClient
+from .aito import AitoClient, no_such_table
 
 ID_COL = {"contacts": "contact_id", "todos": "todo_id", "deals": "deal_id"}
 
@@ -44,21 +42,19 @@ def find_active(client: AitoClient, email: str) -> dict | None:
     return hits[0] if hits and hits[0].get("active") else None
 
 
-def resolve(client: AitoClient, email: str | None, slow_is_error: bool = False) -> dict | None:
+def resolve(client: AitoClient, email: str | None, must_know: bool = False) -> dict | None:
     """The active user whose email matches the signed-in identity (case-folded).
     Returns None (guest) if the email is empty or the `users` table isn't
     provisioned yet — identity resolution must never 500 the app, and failing to
-    a guest is the safe (least-privilege) direction. With `slow_is_error` a slow
-    answer is a TimeoutError instead, for a caller that can say "try again"."""
+    a guest is the safe (least-privilege) direction. With `must_know` a
+    question Aito didn't answer is raised, for a caller that can say "try again"."""
     if not email:
         return None
     try:
         return find_active(client, email)
-    except requests.Timeout as e:
-        if slow_is_error:
-            raise TimeoutError("Aito was too slow") from e
-        return None
-    except Exception:
+    except Exception as e:
+        if must_know and not no_such_table(e, "users"):
+            raise
         return None
 
 
