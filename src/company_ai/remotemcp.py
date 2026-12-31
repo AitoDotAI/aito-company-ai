@@ -28,12 +28,13 @@ from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
+from . import confirm
 from .mcpoauth import OAuthProvider
 from .server import mcp
 
 # Paths the OAuth-enabled MCP Starlette app owns (the SDK registers these at
 # absolute paths). api.py routes them to the MCP app ahead of the SPA catch-all.
-# `/authorize` stays *behind* Easy Auth (the Microsoft login is the gate); the
+# `/authorize` and its page stay *behind* Easy Auth (it says who is asking); the
 # rest are Easy-Auth-excluded server-to-server / public-metadata endpoints.
 OAUTH_PATHS = [
     "/authorize", "/token", "/register", "/revoke",
@@ -149,7 +150,7 @@ def build(verify):
     return mcp.session_manager, BearerAuth(raw, verify), ["/mcp"]
 
 
-def build_oauth(verify, public_url, state_path=""):
+def build_oauth(verify, public_url, state_path="", *, identify, is_active, on_approve):
     """Build the OAuth-enabled remote MCP app (docs/29) for claude.ai's connector.
 
     `public_url` is the app's public HTTPS origin (e.g. https://ai.example.com); it
@@ -159,17 +160,20 @@ def build_oauth(verify, public_url, state_path=""):
     both OAuth-issued tokens AND the env-master / named bearer tokens
     (`verify`, docs/28), so Claude Code keeps working through the same gate.
 
-    Returns (session_manager, app, owned): `app` is the SDK's Starlette app
+    Returns (session_manager, app, owned, provider): `app` is the SDK's Starlette app
     (auth routes + guarded `/mcp`); `owned` is the set of path prefixes the caller
     must route to it ahead of the SPA. No BearerAuth wrapper here — the SDK's
     RequireAuthMiddleware is the gate.
 
     `state_path` (COMPANY_AI_OAUTH_STATE) makes the provider keep clients and
     hashed tokens in that file, so a restart does not log the connector out;
-    empty keeps them in memory."""
+    empty keeps them in memory.
+
+    `identify`, `on_approve` (confirm.py) and `is_active` (OAuthProvider) tie each
+    connector to the person who approved it."""
     _harden()
     _advertise_public_clients()
-    provider = OAuthProvider(verify, state_path=state_path or None)
+    provider = OAuthProvider(verify, is_active, state_path=state_path or None)
     issuer = public_url.rstrip("/")
     mcp.settings.auth = AuthSettings(
         issuer_url=issuer,
@@ -183,4 +187,6 @@ def build_oauth(verify, public_url, state_path=""):
     mcp._auth_server_provider = provider
     mcp._token_verifier = ProviderTokenVerifier(provider)
     app = mcp.streamable_http_app()    # builds session manager + auth routes + /mcp gate
-    return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS]
+    app.router.routes.append(confirm.route(provider, issuer, identify, on_approve))
+    app = confirm.remember_browser(app, provider, issuer)
+    return mcp.session_manager, app, ["/mcp", *OAUTH_PATHS], provider

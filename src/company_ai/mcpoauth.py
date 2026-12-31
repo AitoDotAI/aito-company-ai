@@ -11,10 +11,12 @@ minting of codes and tokens.
 
 The security boundary is Microsoft, not this code. `/authorize` runs *behind*
 Azure Entra Easy Auth, so only someone who can sign into the tenant ever reaches
-`authorize()` to receive a code — reaching the handler *is* the authorization,
-which is why there is no consent screen and no per-user token binding. That only
-holds while a code can go nowhere but to Claude or the user's own machine, so
-the return address is checked against a fixed list (`_known_address`). The other
+`authorize()`. That says who they are, not that they meant to connect anything,
+so `authorize()` only parks the request and sends the browser to a confirmation
+page (`confirm.py`, also behind the login). A code is minted when that person
+presses Connect, and the tokens carry their email: they work only while that
+person is an active user. The return address is checked against a fixed list
+(`_known_address`). The other
 endpoints are server-to-server (Easy-Auth-excluded) and are protected by the
 OAuth machinery itself: the one-time code, PKCE, and the bearer token. The
 remote surface is the same read+safe-write set for any operator the tenant
@@ -55,6 +57,8 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 _CODE_TTL = 300              # an authorization code is valid for 5 min (RFC: short)
 _TOKEN_TTL = 3600           # access-token lifetime; the refresh token renews it
 _REFRESH_TTL = 30 * 24 * 3600   # refresh token lifetime (30 days)
+_PENDING_TTL = 300          # how long a confirmation page stays valid
+_ACTIVE_TTL = 60            # how long "is still an active user" is remembered
 
 # Where a code may be sent. Registration is open (claude.ai registers itself), so
 # this list decides who can receive one. Claude's hosted apps share one callback;
@@ -103,10 +107,18 @@ class OAuthProvider:
     its ``token`` field set to that hash; a lookup hands back a copy carrying the
     token the caller presented. So nothing held in memory or on disk is a usable
     secret once the response that issued it has been sent.
+
+    ``is_active(email) -> bool`` says whether the person who approved a connector
+    may still use it; it raises when it can't tell.
     """
 
-    def __init__(self, verify, now=time.time, state_path=None):
+    PENDING_TTL = _PENDING_TTL
+
+    def __init__(self, verify, is_active, now=time.time, state_path=None):
         self._verify = verify
+        self._is_active = is_active
+        self._active: dict = {}    # email -> (checked at, answer)
+        self._pending: dict = {}   # request id -> the parked /authorize request
         self._now = now
         self._path = state_path
         self._clients: dict = {}
@@ -134,10 +146,33 @@ class OAuthProvider:
 
     # ---- authorization endpoint ------------------------------------------
     async def authorize(self, client, params):
-        # Reaching here means the request passed Easy Auth, so this *is* the
-        # authorization: mint a one-time code bound to the PKCE challenge and the
-        # redirect_uri, then send the client back. The SDK verifies the PKCE
-        # verifier and the redirect_uri again at /token.
+        # Nothing is granted yet: park the request and ask the person.
+        now = self._now()
+        self._pending = {k: p for k, p in self._pending.items() if p["expires_at"] >= now}
+        request_id = _new_token()
+        self._pending[request_id] = {
+            "client": client, "params": params, "expires_at": now + _PENDING_TTL,
+            "browser": _new_token(), "form_key": _new_token()}
+        return f"/authorize/confirm?request={request_id}"
+
+    def pending(self, request_id):
+        """The parked request, or None if unknown, answered or expired. Reading it
+        changes nothing."""
+        p = self._pending.get(request_id)
+        return p if p is not None and p["expires_at"] >= self._now() else None
+
+    def cancel(self, request_id):
+        """Drop a parked request; the address that tells the client so."""
+        params = self._pending.pop(request_id)["params"]
+        return construct_redirect_uri(
+            str(params.redirect_uri), error="access_denied", state=params.state)
+
+    def approve(self, request_id, email):
+        """The person pressed Connect: mint a one-time code bound to them, the PKCE
+        challenge and the redirect_uri. The SDK verifies the PKCE verifier and the
+        redirect_uri again at /token."""
+        p = self._pending.pop(request_id)
+        client, params = p["client"], p["params"]
         code = _new_token()
         self._codes[code] = AuthorizationCode(
             code=code,
@@ -148,6 +183,7 @@ class OAuthProvider:
             redirect_uri=params.redirect_uri,
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             resource=params.resource,
+            subject=email,
         )
         return construct_redirect_uri(
             str(params.redirect_uri), code=code, state=params.state)
@@ -164,7 +200,7 @@ class OAuthProvider:
     async def exchange_authorization_code(self, client, authorization_code):
         # one-time use: burn the code before issuing the token pair
         self._codes.pop(authorization_code.code, None)
-        return self._issue(client.client_id, authorization_code.scopes)
+        return self._issue(client.client_id, authorization_code.scopes, authorization_code.subject)
 
     # ---- refresh ----------------------------------------------------------
     async def load_refresh_token(self, client, refresh_token):
@@ -174,13 +210,15 @@ class OAuthProvider:
         if rt.expires_at is not None and rt.expires_at < self._now():
             self._save()           # prunes the expired entries
             return None
+        if not self._may_use(rt.subject):
+            return None
         return rt.model_copy(update={"token": refresh_token})
 
     async def exchange_refresh_token(self, client, refresh_token, scopes):
         # rotate both tokens (SDK guidance); requested scopes may only narrow —
         # they were already validated against the grant by the SDK handler.
         self._forget(refresh_token.token)
-        return self._issue(client.client_id, scopes or refresh_token.scopes)
+        return self._issue(client.client_id, scopes or refresh_token.scopes, refresh_token.subject)
 
     # ---- resource-server verification (/mcp) -----------------------------
     async def load_access_token(self, token):
@@ -195,6 +233,8 @@ class OAuthProvider:
                 return None
             if await self.get_client(at.client_id) is None:
                 return None        # its client is not (or no longer) accepted
+            if not self._may_use(at.subject):
+                return None
             return at.model_copy(update={"token": token})
         # Not an OAuth token: accept the env-master / named bearer tokens so
         # Claude Code (docs/28) reaches the same surface through this one gate.
@@ -208,15 +248,26 @@ class OAuthProvider:
         self._forget(token.token)
 
     # ---- helpers ----------------------------------------------------------
-    def _issue(self, client_id, scopes):
+    def _may_use(self, email):
+        """Is the person who approved this still an active user? A token from
+        before approvals were recorded names nobody and is refused."""
+        if not email:
+            return False
+        checked, answer = self._active.get(email, (None, False))
+        if checked is None or not 0 <= self._now() - checked < _ACTIVE_TTL:
+            answer = self._is_active(email)     # raises when Aito can't be asked
+            self._active[email] = (self._now(), answer)
+        return answer
+
+    def _issue(self, client_id, scopes, subject):
         access, refresh = _new_token(), _new_token()
         ha, hr = _hash(access), _hash(refresh)
         now = int(self._now())
         self._access[ha] = AccessToken(
-            token=ha, client_id=client_id, scopes=scopes,
+            token=ha, client_id=client_id, scopes=scopes, subject=subject,
             expires_at=now + _TOKEN_TTL)
         self._refresh[hr] = RefreshToken(
-            token=hr, client_id=client_id, scopes=scopes,
+            token=hr, client_id=client_id, scopes=scopes, subject=subject,
             expires_at=now + _REFRESH_TTL)
         self._pair[ha] = hr
         self._pair[hr] = ha
@@ -286,7 +337,8 @@ class OAuthProvider:
 
         lines = []
         for c in self._clients.values():
-            expiries = [t.expires_at for t in self._refresh.values() if t.client_id == c.client_id]
+            expiries = [t.expires_at for t in self._refresh.values()
+                        if t.client_id == c.client_id and t.expires_at is not None]
             last = max(expiries) - _REFRESH_TTL if expiries else None
             lines.append(
                 f"client {'accepted' if _known_client(c) else 'REFUSED'}: "
@@ -295,6 +347,31 @@ class OAuthProvider:
                 f"unexpired refresh tokens {sum(e >= self._now() for e in expiries)}; "
                 f"last token {day(last) if last else 'none on file'}")
         return lines
+
+    def connections(self) -> list[dict]:
+        """Who has connected what: one row per person and address. No tokens."""
+        rows: dict = {}
+        now = self._now()
+        for t in self._refresh.values():
+            if t.expires_at is not None and t.expires_at < now:
+                continue
+            c = self._clients.get(t.client_id)
+            for address in ([str(u) for u in c.redirect_uris or []] if c else ["unknown client"]):
+                row = rows.setdefault((t.subject, address), {
+                    "email": t.subject, "address": address, "connections": 0})
+                row["connections"] += 1
+        return sorted(rows.values(), key=lambda x: (x["email"] or "", x["address"]))
+
+    def disconnect(self, email) -> int:
+        """Drop every code and token this person approved; how many connections."""
+        gone = [h for h, t in self._refresh.items() if t.subject == email]
+        self._codes = {k: c for k, c in self._codes.items() if c.subject != email}
+        for store in (self._access, self._refresh):
+            for h in [h for h, t in store.items() if t.subject == email]:
+                del store[h]
+        self._active.pop(email, None)
+        self._save()
+        return len(gone)
 
     def _save(self):
         """Prune, then write the state atomically (temp file + rename), readable

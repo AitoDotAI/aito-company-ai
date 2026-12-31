@@ -129,10 +129,33 @@ def create_app(config: Config | None = None) -> FastAPI:
                     AitoClient(config.instance_url, config.api_key),
                     presented, config.mcp_token)
 
+            # who approves a connector, and whether they still may use it (docs/29)
+            from . import changelog as changelog_mod, users as users_mod
+
+            def _aito() -> AitoClient:
+                return AitoClient(config.instance_url, config.api_key)
+
+            def _identify(headers) -> str | None:
+                who = request_identity(config, headers,
+                                       lambda email: users_mod.resolve(_aito(), email))
+                return who["email"].strip().lower() if who and who.get("email") else None
+
+            def _is_active(email: str) -> bool:
+                # the configured operator needs no user row, as everywhere else
+                # (request_identity: bootstrap and recovery)
+                op = (config.operator_email or "").strip().lower()
+                return email == op or users_mod.find_active(_aito(), email) is not None
+
+            def _record_approval(email: str, address: str) -> None:
+                changelog_mod.record(_aito(), "connector", email, "approved",
+                                     f"connector approved by {email}: {address}")
+
             if config.public_url:
                 _log(f"building /mcp app WITH OAuth (issuer {config.public_url})…")
                 remote_mcp = remotemcp.build_oauth(_verify_mcp_token, config.public_url,
-                                                   state_path=config.oauth_state)
+                                                   state_path=config.oauth_state,
+                                                   identify=_identify, is_active=_is_active,
+                                                   on_approve=_record_approval)
             else:
                 _log("building /mcp app (bearer only; set COMPANY_AI_PUBLIC_URL for OAuth)…")
                 remote_mcp = remotemcp.build(_verify_mcp_token)
@@ -402,12 +425,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     # routine definitions, index rebuild). One central, auditable policy — a
     # missed per-endpoint guard can't open a hole.
     _OPERATOR_ONLY = [
-        ("DELETE", re.compile(r"^/api/(documents|tokens)/")),
+        ("DELETE", re.compile(r"^/api/(documents|tokens|connectors)/")),
         ("POST", re.compile(r"^/api/(users|routines|tokens)$")),
         ("PATCH", re.compile(r"^/api/(users|routines)/")),
         # listing tokens is admin; the raw Data sheets expose whole tables (incl.
         # user PII) so they're operator-only too.
-        ("GET", re.compile(r"^/api/(tokens|tables?)$")),
+        ("GET", re.compile(r"^/api/(tokens|tables?|connectors)$")),
         ("POST", re.compile(r"^/api/(search/reindex)$")),
     ]
 
@@ -463,6 +486,20 @@ def create_app(config: Config | None = None) -> FastAPI:
                 return {"user_id": None, "count": 0, "contacts": [], "todos": [], "deals": []}
             return users_mod.my_work(client(), user["user_id"]).derived
         return _guarded(go)
+
+    # ---- Connectors people approved (docs/29) — operator-only (role_guard).
+    # They live in this process, so listing and disconnecting do too. ----
+    def _connectors():
+        assert remote_mcp is not None and len(remote_mcp) == 4, "the OAuth connector is not on here"
+        return remote_mcp[3]
+
+    @app.get("/api/connectors")
+    def connectors_list():
+        return _guarded(lambda: {"connectors": _connectors().connections()})
+
+    @app.delete("/api/connectors/{email}")
+    def connectors_disconnect(email: str):
+        return _guarded(lambda: {"disconnected": _connectors().disconnect(email.strip().lower())})
 
     # ---- API tokens for the remote MCP (docs/28) — operator-only (role_guard) ----
     @app.get("/api/tokens")
