@@ -229,7 +229,7 @@ def pwin_many(client: AitoClient, profiles: list[dict]) -> list[dict]:
     epoch, now = _write_epoch(), time.monotonic()
     keys = [(p["stage"], p["blocker"], str(p["champion_present"]).lower(), p.get("segment"))
             for p in profiles]
-    fresh = {k: v[2] for k, v in _pwin_cache.items()
+    fresh = {k: v[2] for k, v in list(_pwin_cache.items())    # another request may add to it
              if v[0] == epoch and now - v[1] < PWIN_TTL_S}
     missing = [p for k, p in zip(keys, profiles) if k not in fresh]
     if missing:

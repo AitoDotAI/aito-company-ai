@@ -38,7 +38,10 @@ Worked examples to copy: `events` (a simple lifecycle table) and `materials` +
 5. **CLI / do** — `src/company_ai/cli.py`: a `load-foo` subcommand (+ add to
    `WRITE_CMDS`); add `load-foo` to the `./do seed` loop in `do`.
 6. **API** — `src/company_ai/api.py`: read/write routes (`GET /api/foo`, `POST
-   /api/foo`, …) wrapped in `_guarded`.
+   /api/foo`, …) wrapped in `_guarded`. A route that is `async def`, to read the
+   request's body, uses `await _write(...)` instead, or `await _read(...)` if it writes
+   nothing: otherwise it holds up every other request while it waits
+   (`book/test_one_slow_answer.py`). Writes take turns (`src/company_ai/turns.py`).
 7. **MCP** — `src/company_ai/server.py`: `@mcp.tool()` wrappers so the agent
    gets the same surface as the dashboard.
 8. **Tests** — `book/test_foo.py` (a booktest: print the request/response/
